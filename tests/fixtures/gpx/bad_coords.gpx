@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="orm-tests" xmlns="http://www.topografix.com/GPX/1/1">
+  <trk>
+    <name>Ungültig</name>
+    <trkseg>
+      <trkpt lat="39.600000" lon="2.900000"/>
+      <trkpt lat="39.600000" lon="2.901167"/>
+      <trkpt lat="39.600000" lon="2.902334"/>
+      <trkpt lat="91.000000" lon="2.903502"/>
+      <trkpt lat="39.600000" lon="2.904669"/>
+      <trkpt lat="39.600000" lon="2.905836"/>
+      <trkpt lat="39.600000" lon="2.907003"/>
+      <trkpt lat="39.600000" lon="2.908170"/>
+      <trkpt lat="39.600000" lon="2.909337"/>
+      <trkpt lat="39.600000" lon="2.910505"/>
+      <trkpt lat="39.600000" lon="2.911672"/>
+      <trkpt lat="39.600000" lon="2.912839"/>
+      <trkpt lat="39.600000" lon="2.914006"/>
+      <trkpt lat="39.600000" lon="2.915173"/>
+      <trkpt lat="39.600000" lon="2.916340"/>
+      <trkpt lat="39.600000" lon="2.917508"/>
+      <trkpt lat="39.600000" lon="2.918675"/>
+      <trkpt lat="39.600000" lon="2.919842"/>
+      <trkpt lat="39.600000" lon="2.921009"/>
+      <trkpt lat="39.600000" lon="2.922176"/>
+      <trkpt lat="39.600000" lon="2.923343"/>
+    </trkseg>
+  </trk>
+</gpx>

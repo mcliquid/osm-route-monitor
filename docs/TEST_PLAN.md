@@ -70,7 +70,7 @@ Format: ID – Beschreibung – erwartetes Ergebnis. (P1 = muss vor Abnahme des 
 | T-SEC-10 | Logzeilen nach Cron-Aufruf | Token nicht im Log (`t=***`) |
 | T-SEC-11 | Header-Injection: Routenname mit `\r\nBcc:` im Mail-Betreff | Zeilenumbrüche entfernt |
 | T-SEC-12 | `HttpClient`-Konfiguration | nur HTTPS-Protokoll erlaubt, kein Follow-Location; keine Request-URL aus Nutzereingaben (Code-Review-Checkliste) |
-| T-DB-01 | Migrator auf leerer DB | alle Tabellen, `schema_migrations` = 1; zweiter Lauf idempotent |
+| T-DB-01 | Migrator auf leerer DB | alle Tabellen; jede Migrationsdatei (`001_init`, `002_fix_purge_triggers`, …) in `schema_migrations` eingetragen; zweiter Lauf idempotent |
 | T-DB-02 | Update der Geometrie einer bestätigten Referenz | Exception „confirmed reference is immutable“ |
 | T-DB-03 | Löschen einer bestätigten Referenz ohne Soft-Delete der Route | Exception; mit `deleted_at` → Kaskade erfolgreich |
 | T-DB-04 | Zweiter aktiver Lauf für gleiche Route | Unique-Verletzung → Service meldet „läuft bereits“ |

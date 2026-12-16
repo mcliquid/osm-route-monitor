@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="orm-tests" xmlns="http://www.topografix.com/GPX/1/1">
+  <rte>
+    <name>Route</name>
+    <rtept lat="39.600000" lon="2.900000"/>
+    <rtept lat="39.600000" lon="2.900584"/>
+    <rtept lat="39.600000" lon="2.901167"/>
+    <rtept lat="39.600000" lon="2.901751"/>
+    <rtept lat="39.600000" lon="2.902334"/>
+    <rtept lat="39.600000" lon="2.902918"/>
+    <rtept lat="39.600000" lon="2.903502"/>
+    <rtept lat="39.600000" lon="2.904085"/>
+    <rtept lat="39.600000" lon="2.904669"/>
+    <rtept lat="39.600000" lon="2.905252"/>
+    <rtept lat="39.600000" lon="2.905836"/>
+    <rtept lat="39.600000" lon="2.906419"/>
+    <rtept lat="39.600000" lon="2.907003"/>
+    <rtept lat="39.600000" lon="2.907587"/>
+    <rtept lat="39.600000" lon="2.908170"/>
+    <rtept lat="39.600000" lon="2.908754"/>
+    <rtept lat="39.600000" lon="2.909337"/>
+    <rtept lat="39.600000" lon="2.909921"/>
+    <rtept lat="39.600000" lon="2.910505"/>
+    <rtept lat="39.600000" lon="2.911088"/>
+    <rtept lat="39.600000" lon="2.911672"/>
+    <rtept lat="39.600000" lon="2.912255"/>
+    <rtept lat="39.600000" lon="2.912839"/>
+    <rtept lat="39.600000" lon="2.913422"/>
+    <rtept lat="39.600000" lon="2.914006"/>
+    <rtept lat="39.600000" lon="2.914590"/>
+    <rtept lat="39.600000" lon="2.915173"/>
+    <rtept lat="39.600000" lon="2.915757"/>
+    <rtept lat="39.600000" lon="2.916340"/>
+    <rtept lat="39.600000" lon="2.916924"/>
+    <rtept lat="39.600000" lon="2.917508"/>
+    <rtept lat="39.600000" lon="2.918091"/>
+    <rtept lat="39.600000" lon="2.918675"/>
+    <rtept lat="39.600000" lon="2.919258"/>
+    <rtept lat="39.600000" lon="2.919842"/>
+    <rtept lat="39.600000" lon="2.920425"/>
+    <rtept lat="39.600000" lon="2.921009"/>
+    <rtept lat="39.600000" lon="2.921593"/>
+    <rtept lat="39.600000" lon="2.922176"/>
+    <rtept lat="39.600000" lon="2.922760"/>
+    <rtept lat="39.600000" lon="2.923343"/>
+  </rte>
+</gpx>

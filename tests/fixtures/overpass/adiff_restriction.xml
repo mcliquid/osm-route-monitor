@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6" generator="Overpass API">
+  <meta osm_base="2027-01-10T12:00:00Z"/>
+  <action type="create">
+    <relation id="4004" version="1" changeset="400" user="restrictor" timestamp="2027-01-06T14:00:00Z">
+      <tag k="type" v="restriction"/>
+      <tag k="restriction" v="no_left_turn"/>
+    </relation>
+  </action>
+</osm>
