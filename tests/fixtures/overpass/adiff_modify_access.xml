@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6" generator="Overpass API">
+  <meta osm_base="2027-01-10T12:00:00Z"/>
+  <action type="modify">
+    <old>
+      <way id="1001" version="3" changeset="100" user="mapper" timestamp="2026-12-01T10:00:00Z">
+        <nd lat="39.600000" lon="2.900000"/>
+        <nd lat="39.600900" lon="2.900000"/>
+        <nd lat="39.601800" lon="2.900000"/>
+        <tag k="highway" v="secondary"/>
+        <tag k="name" v="Testweg"/>
+      </way>
+    </old>
+    <new>
+      <way id="1001" version="4" changeset="123" user="mapper" timestamp="2027-01-08T15:30:00Z">
+        <nd lat="39.600000" lon="2.900000"/>
+        <nd lat="39.600900" lon="2.900000"/>
+        <nd lat="39.601800" lon="2.900000"/>
+        <tag k="highway" v="secondary"/>
+        <tag k="name" v="Testweg"/>
+        <tag k="access" v="no"/>
+      </way>
+    </new>
+  </action>
+</osm>

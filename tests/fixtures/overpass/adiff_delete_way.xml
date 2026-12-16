@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6" generator="Overpass API">
+  <meta osm_base="2027-01-10T12:00:00Z"/>
+  <action type="delete">
+    <old>
+      <way id="2002" version="5" changeset="200" user="deleter" timestamp="2026-11-01T08:00:00Z">
+        <nd lat="39.600100" lon="2.900050"/>
+        <nd lat="39.600500" lon="2.900050"/>
+        <nd lat="39.601000" lon="2.900050"/>
+        <tag k="highway" v="residential"/>
+        <tag k="name" v="Geloeschter Weg"/>
+      </way>
+    </old>
+    <new>
+      <way id="2002" version="6" changeset="201" user="deleter" timestamp="2027-01-09T09:00:00Z"/>
+    </new>
+  </action>
+</osm>

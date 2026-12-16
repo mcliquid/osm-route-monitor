@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6" generator="Overpass API">
+  <meta osm_base="2027-01-10T12:00:00Z"/>
+  <action type="create">
+    <way id="3003" version="1" changeset="300" user="creator" timestamp="2027-01-07T11:00:00Z">
+      <nd lat="39.600200" lon="2.901000"/>
+      <nd lat="39.600700" lon="2.901000"/>
+      <nd lat="39.601200" lon="2.901000"/>
+      <tag k="highway" v="path"/>
+      <tag k="bicycle" v="yes"/>
+    </way>
+  </action>
+</osm>

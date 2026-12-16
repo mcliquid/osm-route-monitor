@@ -460,7 +460,9 @@ CREATE TABLE maintenance (
 );
 ```
 
-**Löschen einer Route** (Anforderung 1): Soft-Delete setzt `deleted_at` und `status='paused'`; „Endgültig löschen“ (zweite Bestätigung) löscht die Zeile per Kaskade, danach GPX-Verzeichnis. Der Trigger `trg_reference_no_delete` lässt Kaskaden nur zu, wenn `deleted_at` gesetzt ist.
+**Löschen einer Route** (Anforderung 1): Soft-Delete setzt `deleted_at` und `status='paused'`; „Endgültig löschen“ (zweite Bestätigung) löscht die Zeile per Kaskade, danach GPX-Verzeichnis. Die Trigger `trg_reference_no_delete` und `trg_route_no_purge` lassen das nur zu, wenn `deleted_at` gesetzt ist.
+
+**Korrektur durch Migration `002_fix_purge_triggers.sql`:** Im Schema oben löscht SQLite die Elternzeile (`routes`) *vor* den Kaskaden-Aktionen. `trg_reference_no_delete` fand die Route dann nicht mehr, las `deleted_at` als `NULL` und brach das Endgültig-Löschen immer ab (aufgefallen bei T-DB-03). `002` ersetzt den Trigger: Eine bestätigte/ersetzte Referenz ist direkt nur löschbar, wenn die Route existiert **und** `deleted_at` gesetzt ist, oder wenn die Route bereits entfernt wird (Kaskade). Der Schutz gegen versehentliches Löschen einer nicht soft-gelöschten Route liegt nun im neuen Trigger `trg_route_no_purge` auf `routes`. `001_init.sql` bleibt unverändert (siehe AGENTS.md: bestehende Migrationen nie ändern).
 
 **Aufbewahrung:** Geometrien aus `check_runs`/`check_chunks` werden nach 90 Tagen auf NULL gesetzt, außer für Läufe, die von einer nicht-`resolved`-Meldung referenziert werden. `http_cache` wird nach `expires_at` gelöscht. `deviations`, `findings`, `finding_events` werden nie automatisch gelöscht (Historie, Anforderung 16).
 
