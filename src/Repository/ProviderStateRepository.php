@@ -27,6 +27,7 @@ final class ProviderStateRepository
             self::time($row['backoff_until']),
             self::time($row['circuit_open_until']),
             self::time($row['last_request_at']),
+            isset($row['last_request_subsec']) ? (int) $row['last_request_subsec'] : 0,
             is_string($row['last_error']) ? $row['last_error'] : null,
         );
     }
@@ -44,10 +45,13 @@ final class ProviderStateRepository
 
     public function touch(string $provider, DateTimeImmutable $now): void
     {
+        $subsec = (int) $now->format('u');
         $this->db->execute(
-            'INSERT INTO provider_state (provider, last_request_at) VALUES (?, ?)
-             ON CONFLICT(provider) DO UPDATE SET last_request_at = excluded.last_request_at',
-            [$provider, Time::iso($now)],
+            'INSERT INTO provider_state (provider, last_request_at, last_request_subsec) VALUES (?, ?, ?)
+             ON CONFLICT(provider) DO UPDATE SET
+                last_request_at = excluded.last_request_at,
+                last_request_subsec = excluded.last_request_subsec',
+            [$provider, Time::iso($now), $subsec],
         );
     }
 

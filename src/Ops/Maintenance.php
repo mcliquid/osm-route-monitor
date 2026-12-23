@@ -43,6 +43,11 @@ final class Maintenance
             return;
         }
         $this->cleanupIfDue();
+    }
+
+    /** Called only from authenticated cron entry points (AUDIT-023). */
+    public function recordCronSlice(): void
+    {
         $this->maintenance->mark('cron', Time::iso($this->clock->now()));
     }
 
@@ -75,24 +80,43 @@ final class Maintenance
         }
         $path = $dir . DIRECTORY_SEPARATOR . 'app-' . $today . '.sqlite';
         if (is_file($path)) {
-            $this->maintenance->mark('backup', Time::iso($now));
+            if (MaintenanceRepository::integrityOk($path)) {
+                $this->maintenance->mark('backup', Time::iso($now));
+            } else {
+                $this->logger->error('existing backup failed integrity_check', ['path' => $path]);
+                $this->notifier->queueTechnicalAlert('backup_integrity', 'Das vorhandene Backup ' . basename($path) . ' ist beschädigt.');
+                unlink($path);
+            }
 
             return;
         }
+        $tmp = $path . '.tmp-' . bin2hex(random_bytes(4));
         try {
-            $this->maintenance->vacuumInto($path);
+            $this->maintenance->vacuumInto($tmp);
         } catch (Throwable $e) {
             $this->logger->exception('backup failed', $e);
             $this->notifier->queueTechnicalAlert('backup_integrity', 'Das tägliche Backup konnte nicht erstellt werden: ' . $e->getMessage());
+            if (is_file($tmp)) {
+                unlink($tmp);
+            }
 
             return;
         }
-        if (!MaintenanceRepository::integrityOk($path)) {
-            $this->logger->error('backup integrity_check failed', ['path' => $path]);
+        if (!MaintenanceRepository::integrityOk($tmp)) {
+            $this->logger->error('backup integrity_check failed', ['path' => $tmp]);
             $this->notifier->queueTechnicalAlert('backup_integrity', 'Das Backup ' . basename($path) . ' hat den Integritätstest nicht bestanden.');
-            if (is_file($path)) {
-                unlink($path);
+            if (is_file($tmp)) {
+                unlink($tmp);
             }
+
+            return;
+        }
+        if (!rename($tmp, $path)) {
+            $this->logger->error('backup publish failed', ['tmp' => $tmp, 'path' => $path]);
+            if (is_file($tmp)) {
+                unlink($tmp);
+            }
+            $this->notifier->queueTechnicalAlert('backup_integrity', 'Das Backup konnte nicht veröffentlicht werden.');
 
             return;
         }

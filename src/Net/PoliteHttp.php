@@ -8,6 +8,7 @@ use App\Repository\ProviderStateRepository;
 use App\Support\Clock;
 use App\Support\Logger;
 use App\Support\Sleeper;
+use App\Support\Time;
 use DateTimeImmutable;
 
 /**
@@ -116,20 +117,25 @@ final class PoliteHttp
     private function pause(string $provider): void
     {
         $pauseS = $this->policy->pauseS[$provider] ?? 0;
-        $last = $this->state->get($provider)->lastRequestAt;
+        $providerState = $this->state->get($provider);
+        $last = $providerState->lastRequestAt;
         if ($pauseS <= 0 || $last === null) {
             return;
         }
 
         $now = $this->clock->now();
-        $waitS = $pauseS - ($now->getTimestamp() - $last->getTimestamp());
-        if ($waitS <= 0) {
+        $elapsed = Time::epochSeconds($now) - (Time::epochSeconds($last) + $providerState->lastRequestSubsec / 1_000_000);
+        $waitS = (float) $pauseS - $elapsed;
+        if ($waitS <= 0.0) {
             return;
         }
-        if ($this->deadline !== null && $now->getTimestamp() + $waitS > $this->deadline->getTimestamp()) {
-            throw new BudgetExceeded('The ' . $waitS . ' s pause for ' . $provider . ' does not fit into the remaining time budget.');
+        if ($this->deadline !== null && Time::epochSeconds($now) + $waitS > Time::epochSeconds($this->deadline)) {
+            throw new BudgetExceeded('The ' . (int) ceil($waitS) . ' s pause for ' . $provider . ' does not fit into the remaining time budget.');
         }
-        $this->sleeper->sleep((float) $waitS);
+        $this->sleeper->sleep($waitS);
+        if ($this->deadline !== null && Time::epochSeconds($this->clock->now()) >= Time::epochSeconds($this->deadline)) {
+            throw new BudgetExceeded('Time budget exhausted after provider pause.');
+        }
     }
 
     private function cappedTimeout(int $timeoutS): int
@@ -137,9 +143,10 @@ final class PoliteHttp
         if ($this->deadline === null) {
             return $timeoutS;
         }
-        $left = $this->deadline->getTimestamp() - $this->clock->now()->getTimestamp();
+        $left = Time::epochSeconds($this->deadline) - Time::epochSeconds($this->clock->now());
+        $reserve = 2.0;
 
-        return max(1, min($timeoutS, $left + 30));
+        return max(1, (int) min($timeoutS, floor(max(0.0, $left - $reserve))));
     }
 
     private function log(string $provider, string $method, string $url, ?int $status, DateTimeImmutable $startedAt, int $bytes, ?string $error): void

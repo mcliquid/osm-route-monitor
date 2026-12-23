@@ -32,6 +32,7 @@ use App\Job\CheckFlow;
 use App\Job\JobRunner;
 use App\Job\Lease;
 use App\Job\RoutingStep;
+use App\Job\RunCompletion;
 use App\Job\Scheduler;
 use App\Job\SetupFlow;
 use App\Net\AlertSink;
@@ -392,7 +393,6 @@ final class Kernel
         ));
         $c->set(RoutingStep::class, static fn (Container $c): RoutingStep => new RoutingStep(
             $c->get(ChunkRepository::class),
-            $c->get(RunRepository::class),
             $c->get(RoutingProvider::class),
             $c->get(Clock::class),
             new Backoff($config->int('net.backoff_base_s'), $config->int('net.backoff_max_s'), $c->get(Random::class)),
@@ -416,6 +416,14 @@ final class Kernel
             $c->get(PlannerConfig::class),
             $c->get(ChunkConfig::class),
         ));
+        $c->set(RunCompletion::class, static fn (Container $c): RunCompletion => new RunCompletion(
+            $c->get(Database::class),
+            $c->get(Clock::class),
+            $c->get(RunRepository::class),
+            $c->get(Scheduler::class),
+            $c->get(Notifier::class),
+            $c->get(Logger::class),
+        ));
         $c->set(CheckFlow::class, static fn (Container $c): CheckFlow => new CheckFlow(
             $c->get(Database::class),
             $c->get(Config::class),
@@ -430,9 +438,7 @@ final class Kernel
             $c->get(RoutingStep::class),
             $c->get(FindingService::class),
             $c->get(AttributionService::class),
-            $c->get(Scheduler::class),
-            $c->get(Notifier::class),
-            $c->get(Logger::class),
+            $c->get(RunCompletion::class),
             $c->get(CompareConfig::class),
         ));
         $c->set(Lease::class, static fn (Container $c): Lease => new Lease(
@@ -589,6 +595,9 @@ final class Kernel
                 $result = $this->container->get(JobRunner::class)->runLocked(
                     $this->container->get(Config::class)->int('cron.time_budget_s'),
                 );
+                if ($result !== null) {
+                    $this->container->get(Maintenance::class)->recordCronSlice();
+                }
                 $logger->info('cron slice', ['result' => $result]);
                 $response = Response::empty(204);
             }

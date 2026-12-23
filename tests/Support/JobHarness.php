@@ -19,6 +19,7 @@ use App\Job\CheckFlow;
 use App\Job\JobRunner;
 use App\Job\Lease;
 use App\Job\RoutingStep;
+use App\Job\RunCompletion;
 use App\Job\Scheduler;
 use App\Job\SetupFlow;
 use App\Net\Backoff;
@@ -272,7 +273,6 @@ final class JobHarness
 
         $routingStep = new RoutingStep(
             $this->chunks,
-            $this->runs,
             $this->provider,
             $this->clock,
             new Backoff($policy->backoffBaseS, $policy->backoffMaxS, $this->random),
@@ -302,6 +302,8 @@ final class JobHarness
             $chunkConfig,
         );
 
+        $completion = new RunCompletion($this->db, $this->clock, $this->runs, $this->scheduler, $this->notifier, $logger);
+
         $this->checks = new CheckFlow(
             $this->db,
             $this->config,
@@ -316,9 +318,7 @@ final class JobHarness
             $routingStep,
             $this->findings,
             $this->attributions,
-            $this->scheduler,
-            $this->notifier,
-            $logger,
+            $completion,
             $compare,
         );
 

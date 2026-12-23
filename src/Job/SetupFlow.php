@@ -173,17 +173,23 @@ final class SetupFlow
 
     private function nextPass(RunRecord $run, int $routeId, WaypointPlan $oldPlan, WaypointPlan $refined, int $pass): StepResult
     {
-        $reuse = $this->indexChunks($this->chunks->forRun($run->id), $oldPlan);
-        $nowIso = Time::iso($this->clock->now());
-        $newSetId = $this->waypointSets->insert($routeId, 'refined', $refined, $nowIso);
-        $this->runs->setWaypointSet($run->id, $newSetId);
-        $summary = $run->summary;
-        $summary['pass'] = $pass;
-        unset($summary['reuse_run_id']);
-        $this->runs->setSummary($run->id, $summary);
-        $this->writeChunks($run->id, $refined, $reuse);
+        return $this->db->transaction(function () use ($run, $routeId, $oldPlan, $refined, $pass): StepResult {
+            $fresh = $this->runs->find($run->id);
+            if ($fresh === null || $fresh->status !== 'routing') {
+                return StepResult::CONTINUE;
+            }
+            $reuse = $this->indexChunks($this->chunks->forRun($run->id), $oldPlan);
+            $nowIso = Time::iso($this->clock->now());
+            $newSetId = $this->waypointSets->insert($routeId, 'refined', $refined, $nowIso);
+            $this->runs->setWaypointSet($run->id, $newSetId);
+            $summary = $fresh->summary;
+            $summary['pass'] = $pass;
+            unset($summary['reuse_run_id']);
+            $this->runs->setSummary($run->id, $summary);
+            $this->writeChunks($run->id, $refined, $reuse, $fresh, null);
 
-        return StepResult::CONTINUE;
+            return StepResult::CONTINUE;
+        });
     }
 
     private function createChunks(RunRecord $run): void
@@ -193,24 +199,27 @@ final class SetupFlow
             throw new \LogicException('Waypoint set ' . $run->waypointSetId . ' missing.');
         }
         $reuseId = $run->summaryInt('reuse_run_id');
+        $reuseRun = $reuseId > 0 ? $this->runs->find($reuseId) : null;
         $reuse = [];
-        if ($reuseId > 0) {
-            $reuseRun = $this->runs->find($reuseId);
-            $reusePlan = $reuseRun === null ? null : $this->waypointSets->find($reuseRun->waypointSetId)?->plan;
+        if ($reuseRun !== null) {
+            $reusePlan = $this->waypointSets->find($reuseRun->waypointSetId)?->plan;
             $reuse = $this->indexChunks($this->chunks->forRun($reuseId), $reusePlan);
         }
-        $this->writeChunks($run->id, $set->plan, $reuse);
+        $this->writeChunks($run->id, $set->plan, $reuse, $run, $reuseRun);
     }
 
-    /** @param array<string,ChunkRecord> $reuse */
-    private function writeChunks(int $runId, WaypointPlan $plan, array $reuse): void
+    /**
+     * @param array<string,ChunkRecord> $reuse
+     */
+    private function writeChunks(int $runId, WaypointPlan $plan, array $reuse, RunRecord $run, ?RunRecord $reuseRun): void
     {
         $chunks = ChunkPlanner::chunks($plan, $this->chunkConfig);
         $this->chunks->deleteForRun($runId);
         $done = 0;
         foreach ($chunks as $chunk) {
             $previous = $reuse[self::chunkKey($plan, $chunk)] ?? null;
-            if ($previous !== null && $previous->status === 'done' && $previous->geometry !== null) {
+            if ($previous !== null && $previous->status === 'done' && $previous->geometry !== null
+                && self::chunkReusable($previous, $reuseRun, $run)) {
                 $this->chunks->insertDone($runId, $chunk->index, $chunk->startIndex, $chunk->endIndex, $previous);
                 $done++;
             } else {
@@ -226,6 +235,9 @@ final class SetupFlow
         if ($route === null || $route->isDeleted()) {
             $this->runs->cancel($run->id, Time::iso($this->clock->now()), 'Route gelöscht');
 
+            return StepResult::CONTINUE;
+        }
+        if (!$this->ensureRoutingChunks($run, $route)) {
             return StepResult::CONTINUE;
         }
         $set = $this->waypointSets->find($run->waypointSetId);
@@ -466,5 +478,55 @@ final class SetupFlow
         }
 
         return implode('|', $parts);
+    }
+
+    private function ensureRoutingChunks(RunRecord $run, RouteRecord $route): bool
+    {
+        $chunks = $this->chunks->forRun($run->id);
+        if ($chunks !== []) {
+            return true;
+        }
+        if ($run->chunksTotal > 0) {
+            $this->failTechnical($run, $route);
+
+            return false;
+        }
+        $set = $this->waypointSets->find($run->waypointSetId);
+        if ($set === null) {
+            $this->failTechnical($run, $route);
+
+            return false;
+        }
+        $reuseId = $run->summaryInt('reuse_run_id');
+        $reuseRun = $reuseId > 0 ? $this->runs->find($reuseId) : null;
+        $reuse = [];
+        if ($reuseRun !== null) {
+            $reusePlan = $this->waypointSets->find($reuseRun->waypointSetId)?->plan;
+            $reuse = $this->indexChunks($this->chunks->forRun($reuseId), $reusePlan);
+        }
+        $this->writeChunks($run->id, $set->plan, $reuse, $run, $reuseRun);
+
+        return $this->chunks->forRun($run->id) !== [];
+    }
+
+    private static function chunkReusable(ChunkRecord $chunk, ?RunRecord $reuseRun, RunRecord $current): bool
+    {
+        if ($reuseRun === null || $reuseRun->dataFingerprint === null || $reuseRun->dataFingerprint === '') {
+            return false;
+        }
+        if ($current->dataFingerprint !== null && $current->dataFingerprint !== ''
+            && $reuseRun->dataFingerprint !== $current->dataFingerprint) {
+            return false;
+        }
+        if ($current->profileHash !== null && $reuseRun->profileHash !== null
+            && $reuseRun->profileHash !== $current->profileHash) {
+            return false;
+        }
+        if ($chunk->engineVersion !== '' && $reuseRun->engineVersion !== null && $reuseRun->engineVersion !== ''
+            && strcasecmp($reuseRun->engineVersion, (string) $chunk->engineVersion) !== 0) {
+            return false;
+        }
+
+        return true;
     }
 }

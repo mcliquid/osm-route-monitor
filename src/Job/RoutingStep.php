@@ -14,7 +14,6 @@ use App\Repository\ChunkRecord;
 use App\Repository\ChunkRepository;
 use App\Repository\Row;
 use App\Repository\RunRecord;
-use App\Repository\RunRepository;
 use App\Routing\ErrorClass;
 use App\Routing\RoutingException;
 use App\Routing\RoutingProvider;
@@ -38,7 +37,6 @@ final class RoutingStep
 
     public function __construct(
         private readonly ChunkRepository $chunks,
-        private readonly RunRepository $runs,
         private readonly RoutingProvider $provider,
         private readonly Clock $clock,
         private readonly Backoff $backoff,
@@ -88,8 +86,7 @@ final class RoutingStep
             $result->engineVersion,
             $result->durationMs,
         );
-        $counts = $this->chunks->statusCounts($run->id);
-        $this->runs->setChunkCounts($run->id, array_sum($counts), $counts['done']);
+        $this->chunks->syncRunCounts($run->id);
 
         return StepResult::CONTINUE;
     }

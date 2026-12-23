@@ -91,7 +91,12 @@ final class JobRunner
             // After CONTINUE the same run may still be active; pickRun will find it again.
         }
 
-        $mails = $this->notifier->flush(5);
+        $mails = 0;
+        if ($this->lease->renew()) {
+            $mails = $this->notifier->flush(5);
+        } else {
+            $this->logger->warning('worker lease lost before mail flush');
+        }
         $this->http->setDeadline(null);
 
         return ['steps' => $steps, 'mails' => $mails];

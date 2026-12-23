@@ -335,9 +335,9 @@ final class RouteManagementTest extends TestCase
         );
         $app->db->execute('UPDATE routes SET current_reference_id = ? WHERE id = ?', [$app->db->lastInsertId(), $id]);
         $app->db->execute(
-            "INSERT INTO check_runs (route_id, waypoint_set_id, trigger, status, queued_at, geometry)
-             VALUES (?, ?, 'scheduled', 'completed', '2027-01-12T00:00:00Z', ?)",
-            [$id, $setId, Polyline::encode(array_slice($line, 0, 11))],
+            "INSERT INTO check_runs (route_id, waypoint_set_id, trigger, status, queued_at, geometry, summary)
+             VALUES (?, ?, 'scheduled', 'completed', '2027-01-12T00:00:00Z', ?, ?)",
+            [$id, $setId, Polyline::encode(array_slice($line, 0, 11)), '{"partial":false,"coverage_complete":true}'],
         );
 
         $reference = $app->request('GET', '/download/routes/' . $id . '/reference.gpx');

@@ -60,4 +60,10 @@ final class Lease
     {
         return $this->owner !== null;
     }
+
+    /** True only when this process still owns the worker lease (AUDIT-009). */
+    public function stillOwned(): bool
+    {
+        return $this->owner !== null && $this->renew();
+    }
 }

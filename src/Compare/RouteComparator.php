@@ -80,6 +80,14 @@ final class RouteComparator
         $classified = array_map(static fn (Deviation $d): Deviation => DeviationClassifier::classify($d, $c), $deviations);
         usort($classified, static fn (Deviation $a, Deviation $b): int => $a->refFromM <=> $b->refFromM ?: strcmp($a->kind, $b->kind));
 
+        $lengthGap = $cur->length() - $ref->length();
+        if ($classified === [] && $lengthGap > max(200.0, $ref->length() * 0.15)) {
+            $classified[] = DeviationClassifier::classify(
+                self::deviation('detour', $reference, $current, $ref, $cur, $dRef, $dCur, 0.0, $ref->length(), 0.0, $cur->length(), $c),
+                $c,
+            );
+        }
+
         return $classified;
     }
 
@@ -163,10 +171,14 @@ final class RouteComparator
                 $d[$i] = $bestD;
                 $u[$i] = $bestU;
                 $uLast = $bestU;
-            } elseif ($minD < INF) {
-                $d[$i] = $minD;
             } else {
-                $d[$i] = $b->nearest($x, $y, $s0, $s1)[1];
+                [$hu, $hd] = $b->nearest($x, $y, $s0, $s1);
+                $hu = $hu < $bFrom ? $bFrom : ($hu > $bTo ? $bTo : $hu);
+                $d[$i] = $hd;
+                if ($hu >= $uLast - $c->backtrackToleranceM) {
+                    $u[$i] = $hu;
+                    $uLast = $hu;
+                }
             }
         }
     }

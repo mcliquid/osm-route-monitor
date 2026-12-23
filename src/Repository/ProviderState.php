@@ -14,6 +14,7 @@ final class ProviderState
         public readonly ?DateTimeImmutable $backoffUntil = null,
         public readonly ?DateTimeImmutable $circuitOpenUntil = null,
         public readonly ?DateTimeImmutable $lastRequestAt = null,
+        public readonly int $lastRequestSubsec = 0,
         public readonly ?string $lastError = null,
     ) {
     }

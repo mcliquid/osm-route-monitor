@@ -44,12 +44,25 @@ final class SkipDecider
         }
 
         $baseEngine = $lastCompleted !== null ? $lastCompleted->engineVersion : $reference->engineVersion;
-        if ($baseEngine === null || $baseEngine === '' || $baseEngine !== $reference->engineVersion) {
+        if (self::isUnknownEngine($baseEngine) || self::isUnknownEngine($reference->engineVersion)) {
+            return false;
+        }
+        if ($run->engineVersion !== null && $run->engineVersion !== '' && $run->engineVersion !== $baseEngine) {
             return false;
         }
 
         $lastFull = $lastCompleted?->finishedAt ?? $reference->createdAt;
 
         return Time::parse($lastFull) > $now->modify('-' . $forceFullCheckDays . ' days');
+    }
+
+    private static function isUnknownEngine(?string $engine): bool
+    {
+        if ($engine === null || $engine === '') {
+            return true;
+        }
+        $lower = strtolower($engine);
+
+        return $lower === 'unknown' || str_contains($lower, 'unknown');
     }
 }

@@ -83,7 +83,7 @@ final class NetTest extends TestCase
         }
     }
 
-    public function testHttpTimeoutIsCappedToRemainingBudgetPlus30Seconds(): void
+    public function testHttpTimeoutIsCappedToRemainingBudgetMinusReserve(): void
     {
         $h = new NetHarness();
         $h->client->pushStatus(200);
@@ -91,7 +91,7 @@ final class NetTest extends TestCase
 
         $h->http->request('brouter', 'brouter', 'GET', self::URL, [], null, 45);
 
-        self::assertSame(40, $h->client->requests[0]['timeout']);
+        self::assertSame(8, $h->client->requests[0]['timeout']);
     }
 
     /** T-NET-03 */

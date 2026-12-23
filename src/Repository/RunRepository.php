@@ -19,11 +19,19 @@ final class RunRepository
     {
     }
 
-    /** Encoded polyline of the most recent completed check (not setup) run that stored a geometry. */
+    /**
+     * Encoded polyline of the most recent fully routed completed check (AUDIT-004).
+     * Partial runs and runs with routing failures on chunks are excluded.
+     */
     public function latestGeometry(int $routeId): ?string
     {
         $value = $this->db->fetchValue(
-            "SELECT geometry FROM check_runs WHERE route_id = ? AND status = 'completed' AND trigger <> 'setup' AND geometry IS NOT NULL ORDER BY id DESC LIMIT 1",
+            "SELECT geometry FROM check_runs WHERE route_id = ? AND status = 'completed' AND trigger <> 'setup'
+               AND geometry IS NOT NULL AND geometry <> ''
+               AND json_extract(summary, '$.partial') IS NOT TRUE
+               AND json_extract(summary, '$.coverage_complete') = 1
+               AND (outcome IS NULL OR outcome NOT IN ('routing_failure'))
+             ORDER BY id DESC LIMIT 1",
             [$routeId],
         );
 
@@ -117,12 +125,38 @@ final class RunRepository
 
     public function markStarted(int $id, string $status, string $nowIso): void
     {
-        $this->db->execute('UPDATE check_runs SET status = ?, started_at = COALESCE(started_at, ?) WHERE id = ?', [$status, $nowIso, $id]);
+        $this->tryAdvanceStatus($id, 'queued', $status, $nowIso);
     }
 
     public function setStatus(int $id, string $status): void
     {
         $this->db->execute('UPDATE check_runs SET status = ? WHERE id = ?', [$status, $id]);
+    }
+
+    /** Conditional status transition; returns whether the row was updated (AUDIT-003). */
+    public function tryAdvanceStatus(int $id, string $expectedStatus, string $newStatus, ?string $nowIso = null): bool
+    {
+        if ($nowIso !== null) {
+            return $this->db->execute(
+                'UPDATE check_runs SET status = ?, started_at = COALESCE(started_at, ?) WHERE id = ? AND status = ?',
+                [$newStatus, $nowIso, $id, $expectedStatus],
+            ) > 0;
+        }
+
+        return $this->db->execute(
+            'UPDATE check_runs SET status = ? WHERE id = ? AND status = ?',
+            [$newStatus, $id, $expectedStatus],
+        ) > 0;
+    }
+
+    public function isActive(int $id): bool
+    {
+        $value = $this->db->fetchValue(
+            'SELECT 1 FROM check_runs WHERE id = ? AND status IN (' . self::ACTIVE . ') LIMIT 1',
+            [$id],
+        );
+
+        return $value !== null;
     }
 
     public function setProbe(int $id, ?string $dataTimestamp, ?string $fingerprint, ?string $profileHash): void
@@ -148,7 +182,7 @@ final class RunRepository
         $this->db->execute('UPDATE check_runs SET waypoint_set_id = ? WHERE id = ?', [$waypointSetId, $id]);
     }
 
-    public function saveResult(int $id, string $geometry, float $lengthM, string $snapsJson, string $engineVersion, ?string $outcome): void
+    public function saveResult(int $id, ?string $geometry, float $lengthM, string $snapsJson, string $engineVersion, ?string $outcome): void
     {
         $this->db->execute(
             'UPDATE check_runs SET geometry = ?, length_m = ?, waypoint_snaps = ?, engine_version = ?, outcome = ? WHERE id = ?',

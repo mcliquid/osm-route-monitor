@@ -37,7 +37,7 @@ final class DbMigratorTest extends TestCase
         $db = Database::memory();
         $migrator = new Migrator($db, $this->migrations, new FrozenClock('2027-01-15T12:00:00Z'));
 
-        self::assertSame([1, 2, 3], $migrator->migrate());
+        self::assertSame([1, 2, 3, 4], $migrator->migrate());
 
         $tables = array_column(
             $db->fetchAll("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"),
@@ -48,11 +48,11 @@ final class DbMigratorTest extends TestCase
         }
 
         $rows = $db->fetchAll('SELECT version, applied_at FROM schema_migrations ORDER BY version');
-        self::assertSame([1, 2, 3], array_column($rows, 'version'));
+        self::assertSame([1, 2, 3, 4], array_column($rows, 'version'));
         self::assertSame('2027-01-15T12:00:00Z', $rows[0]['applied_at']);
 
         self::assertSame([], $migrator->migrate());
-        self::assertSame(3, $db->fetchValue('SELECT COUNT(*) FROM schema_migrations'));
+        self::assertSame(4, $db->fetchValue('SELECT COUNT(*) FROM schema_migrations'));
     }
 
     public function testEveryMigrationFileIsRecordedAndTriggersExist(): void
@@ -65,7 +65,14 @@ final class DbMigratorTest extends TestCase
 
         $triggers = array_column($db->fetchAll("SELECT name FROM sqlite_master WHERE type = 'trigger'"), 'name');
         sort($triggers);
-        self::assertSame(['trg_reference_immutable', 'trg_reference_no_delete', 'trg_route_no_purge'], $triggers);
+        self::assertSame([
+            'trg_reference_confirmed_at_no_clear',
+            'trg_reference_confirmed_status',
+            'trg_reference_immutable',
+            'trg_reference_immutable_meta',
+            'trg_reference_no_delete',
+            'trg_route_no_purge',
+        ], $triggers);
     }
 
     public function testDatabaseUsesRequiredPragmas(): void

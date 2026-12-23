@@ -31,4 +31,10 @@ final class Time
 
         return $parsed;
     }
+
+    /** Monotonic-friendly epoch seconds including fractional part (AUDIT-019). */
+    public static function epochSeconds(DateTimeInterface $time): float
+    {
+        return (float) $time->format('U.u');
+    }
 }

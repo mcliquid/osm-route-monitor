@@ -82,4 +82,14 @@ final class BoundingBox
         return $point->lat >= $this->minLat && $point->lat <= $this->maxLat
             && $point->lon >= $this->minLon && $point->lon <= $this->maxLon;
     }
+
+    public function union(self $other): self
+    {
+        return new self(
+            min($this->minLat, $other->minLat),
+            min($this->minLon, $other->minLon),
+            max($this->maxLat, $other->maxLat),
+            max($this->maxLon, $other->maxLon),
+        );
+    }
 }

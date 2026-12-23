@@ -17,7 +17,6 @@ use App\Geo\LatLon;
 use App\Geo\Polyline;
 use App\Geo\Track;
 use App\Net\BudgetExceeded;
-use App\Notify\Notifier;
 use App\Planning\AssembledRoute;
 use App\Planning\Chunk;
 use App\Planning\ChunkPlanner;
@@ -38,7 +37,6 @@ use App\Routing\RoutingProvider;
 use App\Routing\RoutingResult;
 use App\Routing\WaySegment;
 use App\Support\Clock;
-use App\Support\Logger;
 use App\Support\Time;
 
 /**
@@ -60,9 +58,7 @@ final class CheckFlow
         private readonly RoutingStep $routing,
         private readonly FindingService $findings,
         private readonly AttributionService $attributions,
-        private readonly Scheduler $scheduler,
-        private readonly Notifier $notifier,
-        private readonly Logger $logger,
+        private readonly RunCompletion $completion,
         private readonly CompareConfig $compare,
     ) {
     }
@@ -84,7 +80,9 @@ final class CheckFlow
         if ($this->shouldCancel($run)) {
             return StepResult::CONTINUE;
         }
-        $this->runs->markStarted($run->id, 'probing', Time::iso($this->clock->now()));
+        if (!$this->runs->tryAdvanceStatus($run->id, 'queued', 'probing', Time::iso($this->clock->now()))) {
+            return $this->runs->isActive($run->id) ? StepResult::YIELD : StepResult::CONTINUE;
+        }
 
         return StepResult::CONTINUE;
     }
@@ -108,7 +106,8 @@ final class CheckFlow
         $dataVersion = null;
         $profileHash = null;
         try {
-            $dataVersion = $this->provider->dataVersion(BoundingBox::fromJson($route->bbox));
+            $box = BoundingBox::fromJson($route->bbox)->union(BoundingBox::fromPoints($reference->points()));
+            $dataVersion = $this->provider->dataVersion($box);
             $profileHash = $this->provider->profileHash($route->profile);
         } catch (BudgetExceeded) {
             return StepResult::STOP;
@@ -131,8 +130,12 @@ final class CheckFlow
             $this->clock->now(),
             $this->config->int('schedule.force_full_check_days'),
         )) {
-            $this->completeSkipped($run);
+            $this->completion->completeSkipped($run);
 
+            return StepResult::CONTINUE;
+        }
+
+        if (!$this->runs->isActive($run->id)) {
             return StepResult::CONTINUE;
         }
 
@@ -184,17 +187,19 @@ final class CheckFlow
         $reference = $run->referenceId === null ? null : $this->references->find($run->referenceId);
         $set = $this->waypointSets->find($run->waypointSetId);
         if ($reference === null || $set === null) {
-            $this->runs->finish($run->id, 'failed_technical', Time::iso($this->clock->now()), 'TECHNICAL', 'Referenz fehlt');
-            $this->scheduler->afterRun($this->runs->find($run->id) ?? $run);
+            $this->completion->finishTechnical($run, 'Referenz fehlt');
 
+            return StepResult::CONTINUE;
+        }
+
+        if (!$this->runs->isActive($run->id)) {
             return StepResult::CONTINUE;
         }
 
         $chunkRows = $this->chunks->forRun($run->id);
         $counts = $this->chunks->statusCounts($run->id);
         if ($counts['done'] === 0 && $counts['failed_routing'] === 0) {
-            $finished = $this->finishTechnical($run, 'Alle Chunks technisch fehlgeschlagen');
-            $this->scheduler->afterRun($finished);
+            $this->completion->finishTechnical($run, 'Alle Chunks technisch fehlgeschlagen');
 
             return StepResult::CONTINUE;
         }
@@ -203,8 +208,10 @@ final class CheckFlow
         $snaps = $assembled->snaps;
         $engineChanged = ($assembled->engineVersion !== '' && $assembled->engineVersion !== $reference->engineVersion)
             || ($run->profileHash !== null && $run->profileHash !== $reference->profileHash);
-        $partial = $counts['failed_transient'] > 0;
+        $partial = $counts['failed_transient'] > 0 || $counts['failed_routing'] > 0;
+        $coverageComplete = $counts['done'] === count($chunkRows) && $counts['pending'] === 0 && $counts['failed_transient'] === 0;
         $geometry = Polyline::encode($assembled->geometry);
+        $storedGeometry = $coverageComplete ? $geometry : null;
 
         $deviations = $geometry === $reference->geometry
             ? []
@@ -229,23 +236,40 @@ final class CheckFlow
         $coverage = self::coverage($reference, $chunkRows);
         $stored = [];
         $attribute = [];
+        $route = $this->routes->find($run->routeId);
+        if ($route === null || $run->referenceId !== $route->currentReferenceId) {
+            $this->runs->cancel($run->id, Time::iso($this->clock->now()), 'Referenz gewechselt');
+
+            return StepResult::CONTINUE;
+        }
+
+        $needsAttribution = false;
         $this->db->transaction(function () use (
             $run,
             $reference,
             $assembled,
-            $geometry,
+            $storedGeometry,
             $snaps,
             $deviations,
             $outcome,
             $engineChanged,
             $partial,
+            $coverageComplete,
             $coverage,
             &$stored,
             &$attribute,
+            &$needsAttribution,
         ): void {
+            if (!$this->runs->isActive($run->id)) {
+                return;
+            }
+            $fresh = $this->runs->find($run->id);
+            if ($fresh === null || $fresh->status !== 'comparing') {
+                return;
+            }
             $this->runs->saveResult(
                 $run->id,
-                $geometry,
+                $storedGeometry,
                 $assembled->geometryLengthM(),
                 Row::encode(array_map(static fn (WaypointSnap $s) => $s->toArray(), $snaps)),
                 $assembled->engineVersion,
@@ -255,24 +279,28 @@ final class CheckFlow
                 $id = $this->deviations->insert($run->id, $d);
                 $stored[] = ['id' => $id, 'deviation' => $d];
             }
-            $attribute = $this->findings->ingestRun($run, $reference->id, $stored, $coverage, $engineChanged, $partial);
-            $summary = $run->summary;
+            $attribute = $this->findings->ingestRun($fresh, $reference->id, $stored, $coverage, $engineChanged, $partial);
+            $summary = $fresh->summary;
             $summary['compared'] = true;
             $summary['partial'] = $partial;
             $summary['engine_changed'] = $engineChanged;
+            $summary['coverage_complete'] = $coverageComplete;
             $summary['deviation_count'] = count($deviations);
             $summary['attribute'] = $attribute;
             $this->runs->setSummary($run->id, $summary);
 
             if ($attribute !== []) {
                 foreach ($attribute as $deviationId) {
-                    $this->attributions->createForDeviation($deviationId, $run, $reference);
+                    $this->attributions->createForDeviation($deviationId, $fresh, $reference);
                 }
                 $this->runs->setStatus($run->id, 'attributing');
-            } else {
-                $this->completeRun($run, $engineChanged, $partial);
+                $needsAttribution = true;
             }
         });
+
+        if (!$needsAttribution && $this->runs->find($run->id)?->status === 'comparing') {
+            $this->completion->completeCheck($run, $engineChanged, $partial, $coverageComplete);
+        }
 
         return StepResult::CONTINUE;
     }
@@ -294,7 +322,12 @@ final class CheckFlow
         $result = $this->attributions->step($run, $budget);
         if ($result === null) {
             $fresh = $this->runs->find($run->id) ?? $run;
-            $this->completeRun($fresh, $fresh->flag('engine_changed'), $fresh->flag('partial'));
+            $this->completion->completeCheck(
+                $fresh,
+                $fresh->flag('engine_changed'),
+                $fresh->flag('partial'),
+                $fresh->flag('coverage_complete'),
+            );
 
             return StepResult::CONTINUE;
         }
@@ -302,43 +335,19 @@ final class CheckFlow
         return $result;
     }
 
-    private function completeRun(RunRecord $run, bool $engineChanged, bool $partial): void
-    {
-        $nowIso = Time::iso($this->clock->now());
-        $summary = $run->summary;
-        $summary['compared'] = true;
-        $summary['engine_changed'] = $engineChanged;
-        $summary['partial'] = $partial;
-        $this->runs->setSummary($run->id, $summary);
-        $this->runs->finish($run->id, 'completed', $nowIso);
-        $finished = $this->runs->find($run->id) ?? $run;
-        $this->scheduler->afterRun($finished);
-        $this->notifier->queueForRun($run->id);
-        $this->logger->info('check completed', ['run' => $run->id, 'outcome' => $finished->outcome]);
-    }
-
-    private function completeSkipped(RunRecord $run): void
-    {
-        $nowIso = Time::iso($this->clock->now());
-        $this->runs->finish($run->id, 'skipped_unchanged', $nowIso);
-        $finished = $this->runs->find($run->id) ?? $run;
-        $this->scheduler->afterRun($finished);
-        $this->logger->info('check skipped', ['run' => $run->id]);
-    }
-
-    private function finishTechnical(RunRecord $run, string $message): RunRecord
-    {
-        $this->runs->finish($run->id, 'failed_technical', Time::iso($this->clock->now()), 'TECHNICAL', $message);
-        $this->logger->warning('check failed technically', ['run' => $run->id, 'message' => $message]);
-
-        return $this->runs->find($run->id) ?? $run;
-    }
-
     private function shouldCancel(RunRecord $run): bool
     {
+        if (!$this->runs->isActive($run->id)) {
+            return true;
+        }
         $route = $this->routes->find($run->routeId);
         if ($route === null || $route->isDeleted() || $route->status === 'paused') {
             $this->runs->cancel($run->id, Time::iso($this->clock->now()), $route === null || $route->isDeleted() ? 'Route gelöscht' : 'Route pausiert');
+
+            return true;
+        }
+        if ($run->referenceId !== null && $route->currentReferenceId !== null && $run->referenceId !== $route->currentReferenceId) {
+            $this->runs->cancel($run->id, Time::iso($this->clock->now()), 'Referenz gewechselt');
 
             return true;
         }

@@ -86,6 +86,17 @@ final class ChunkRepository
         );
     }
 
+    /** Reconcile chunks_done / chunks_total on the parent run from live chunk rows (AUDIT-020). */
+    public function syncRunCounts(int $runId): void
+    {
+        $counts = $this->statusCounts($runId);
+        $total = array_sum($counts);
+        $this->db->execute(
+            'UPDATE check_runs SET chunks_total = ?, chunks_done = ? WHERE id = ?',
+            [$total, $counts['done'], $runId],
+        );
+    }
+
     public function markFailed(int $id, string $status, string $errorClass, ?int $httpStatus, string $message, ?string $nextAttemptAt): void
     {
         $this->db->execute(
