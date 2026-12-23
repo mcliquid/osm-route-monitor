@@ -11,6 +11,7 @@ use App\Geo\Haversine;
 use App\Geo\LatLon;
 use App\Geo\Polyline;
 use App\Geo\Projection;
+use App\Geo\SegmentIndex;
 use App\Geo\Track;
 use App\Net\BudgetExceeded;
 use App\Net\CircuitOpen;
@@ -412,7 +413,14 @@ final class SetupFlow
         }
         $gpx = WaypointPlanner::prepare(Polyline::decode($route->gpxGeometry), $this->planner);
         $projection = Projection::forPoints($gpx->points);
-        $index = new \App\Geo\SegmentIndex($projection->toXyAll($gpx->points));
+        $index = new SegmentIndex($projection->toXyAll($gpx->points));
+        $trackLen = $gpx->length();
+        $lastIndex = count($points) - 1;
+        $closedLoop = $lastIndex >= 2
+            && Haversine::distance(
+                new LatLon((float) $points[0]['lat'], (float) $points[0]['lon']),
+                new LatLon((float) $points[$lastIndex]['lat'], (float) $points[$lastIndex]['lon']),
+            ) < 300.0;
         $waypoints = [];
         $previous = -INF;
         foreach ($points as $i => $row) {
@@ -426,20 +434,73 @@ final class SetupFlow
             if ($hit === null || $hit->distance > 1000.0) {
                 throw new ValidationException('Ein Stützpunkt liegt zu weit vom GPX-Track entfernt.');
             }
-            $gpxPos = $gpx->positionOnSegment($hit->segment, $hit->t);
-            if ($gpxPos < $previous) {
-                $gpxPos = $previous;
+            if ($closedLoop && $i === 0) {
+                $gpxPos = 0.0;
+            } elseif ($closedLoop && $i === $lastIndex) {
+                $gpxPos = $trackLen;
+            } elseif ($closedLoop) {
+                $remaining = $lastIndex - $i;
+                $minS = max(0.0, $previous + 10.0);
+                $maxS = max($minS, $trackLen - $remaining * 10.0);
+                $gpxPos = self::forwardGpxPosition($gpx, $index, $projection, $point, $minS, $maxS);
+            } else {
+                $gpxPos = $gpx->positionOnSegment($hit->segment, $hit->t);
+                if ($gpxPos < $previous) {
+                    $gpxPos = $previous;
+                }
             }
-            $locked = $i === 0 || $i === count($points) - 1 || !empty($row['locked']);
+            $locked = $i === 0 || $i === $lastIndex || !empty($row['locked']);
             $waypoints[] = new Waypoint($point, $gpxPos, null, $locked);
             $previous = $gpxPos;
         }
-        if (Haversine::distance($waypoints[0]->point, $gpx->points[0]) > 500.0
-            || Haversine::distance($waypoints[array_key_last($waypoints)]->point, $gpx->points[$gpx->count() - 1]) > 500.0) {
+        if ($closedLoop) {
+            if (Haversine::distance($waypoints[0]->point, $gpx->points[0]) > 500.0) {
+                throw new ValidationException('Der Rundkurs-Start muss nahe am GPX-Track liegen.');
+            }
+        } elseif (Haversine::distance($waypoints[0]->point, $gpx->points[0]) > 500.0
+            || Haversine::distance($waypoints[$lastIndex]->point, $gpx->points[$gpx->count() - 1]) > 500.0) {
             throw new ValidationException('Start und Ende müssen nahe am GPX-Track liegen.');
         }
 
         return $this->start($routeId, 'manual', new WaypointPlan($waypoints));
+    }
+
+    /**
+     * Nearest foot point on the GPX track with s in [minS, maxS] (closed loops avoid snapping to the wrong lap).
+     */
+    private static function forwardGpxPosition(
+        Track $gpx,
+        SegmentIndex $index,
+        Projection $projection,
+        LatLon $point,
+        float $minS,
+        float $maxS,
+    ): float {
+        $xy = $projection->toXy($point);
+        $bestS = null;
+        $bestDist = INF;
+        foreach ($index->within($xy, min(2500.0, max(500.0, $gpx->length()))) as $hit) {
+            $s = $gpx->positionOnSegment($hit->segment, $hit->t);
+            if ($s < $minS - 50.0 || $s > $maxS + 50.0) {
+                continue;
+            }
+            if ($hit->distance < $bestDist) {
+                $bestDist = $hit->distance;
+                $bestS = max($minS, min($maxS, $s));
+            }
+        }
+        if ($bestS !== null) {
+            return $bestS;
+        }
+        $hit = $index->nearestBruteForce($xy);
+        if ($hit !== null && $hit->distance <= 1000.0) {
+            $s = $gpx->positionOnSegment($hit->segment, $hit->t);
+            if ($s >= $minS && $s <= $maxS) {
+                return $s;
+            }
+        }
+
+        return min($maxS, $minS + max(50.0, ($maxS - $minS) * 0.5));
     }
 
     private function requireEditable(int $routeId): RouteRecord

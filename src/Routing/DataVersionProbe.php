@@ -174,8 +174,15 @@ final class DataVersionProbe
             return null;
         }
         $parsed = DateTimeImmutable::createFromFormat('D, d M Y H:i:s \G\M\T', trim($header), new DateTimeZone('UTC'));
+        if ($parsed === false) {
+            return null;
+        }
+        $errors = DateTimeImmutable::getLastErrors();
+        if (is_array($errors) && (($errors['warning_count'] ?? 0) > 0 || ($errors['error_count'] ?? 0) > 0)) {
+            return null;
+        }
 
-        return $parsed === false ? null : $parsed;
+        return $parsed;
     }
 
     private function encode(DataVersion $version): string

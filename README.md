@@ -4,7 +4,7 @@ Kleines, persönliches PHP-Werkzeug: Es prüft wöchentlich, ob sich das BRouter
 
 Das Tool hat **keinen Schreibzugriff auf OpenStreetMap**. Verbindliche Dokumente: [AGENTS.md](AGENTS.md), [Machbarkeit](docs/FEASIBILITY.md), [Architektur](docs/ARCHITECTURE.md), [Spezifikation](docs/SPECIFICATION.md), [Testplan](docs/TEST_PLAN.md).
 
-**Stand:** Schritt 1 (Grundgerüst) – Anmeldung, leere Übersicht, Konfiguration, Datenbank, Sicherheits-Header. Routenverwaltung, Routing und Prüfläufe folgen in den weiteren Schritten (SPECIFICATION §15).
+**Stand:** MVP (SPECIFICATION Schritte 1–11) plus Audit-Remediation-Branch — siehe [docs/AUDIT_REMEDIATION.md](docs/AUDIT_REMEDIATION.md). Bekannte Grenzen: [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md).
 
 ## Installation
 
@@ -18,7 +18,7 @@ Das Tool hat **keinen Schreibzugriff auf OpenStreetMap**. Verbindliche Dokumente
 
 | Verzeichnis | Inhalt | Webzugriff |
 |---|---|---|
-| `public/` | **einziger Webroot**: `index.php`, `cron.php`, `feed.php`, `assets/` | ja |
+| `public/` | **einziger Webroot**: `index.php`, `cron.php`, `feed.php`, `smoke.php`, `assets/` | ja |
 | `config/` | `config.example.php` (im Repo), `config.php` (nur auf dem Server) | nein |
 | `data/` | SQLite-Datenbank, GPX-Dateien, Sicherungen, Logs, Sitzungen | nein |
 | `src/`, `templates/`, `migrations/`, `tools/` | Programmcode | nein |
@@ -105,7 +105,7 @@ composer test        # vendor/bin/phpunit
 composer stan        # vendor/bin/phpstan analyse (Level 6)
 ```
 
-Die Tests laufen ohne Netzwerk; ein Test-Bootstrap blockiert HTTP(S)-Streams. Echte Anfragen macht nur `tools/smoke_test.php`.
+Die Tests laufen ohne Netzwerk; ein Test-Bootstrap blockiert HTTP(S)-Streams. Echte Anfragen: `tools/smoke_test.php` (CLI) oder Offline-Checks per `https://<host>/smoke.php?t=<cron.token>` — [docs/HOSTING_SMOKE.md](docs/HOSTING_SMOKE.md).
 
 ## Sicherung und Wiederherstellung
 

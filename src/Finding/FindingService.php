@@ -146,8 +146,8 @@ final class FindingService
             $deviation->fingerprint(),
             $nowIso,
         );
-        $seen = function () use ($finding, $run, $deviationId, $nowIso, $data): void {
-            $this->findings->touchSeen($finding->id, $run->id, $deviationId, $nowIso);
+        $seen = function () use ($finding, $run, $nowIso, $data): void {
+            $this->findings->touchSeen($finding->id, $run->id, $nowIso);
             if (!$this->findings->hasEvent($finding->id, $run->id, 'seen')) {
                 $this->findings->addEvent($finding->id, $nowIso, 'seen', $finding->state, $finding->state, 'system', $run->id, '', $data);
             }
@@ -183,7 +183,7 @@ final class FindingService
                     return true;
                 }
                 if ($finding->state === 'ignored' && $finding->ignoreUntil !== null && Time::parse($finding->ignoreUntil) < $now) {
-                    $this->findings->touchSeen($finding->id, $run->id, $deviationId, $nowIso);
+                    $this->findings->touchSeen($finding->id, $run->id, $nowIso);
                     $this->findings->setState($finding->id, 'open', $nowIso);
                     $this->findings->addEvent($finding->id, $nowIso, 'state_changed', 'ignored', 'open', 'system', $run->id, 'Ignorieren abgelaufen', $data);
 

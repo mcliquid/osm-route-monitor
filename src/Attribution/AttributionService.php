@@ -145,7 +145,12 @@ final class AttributionService
             if ($previous->flag('partial') || $previous->dataTimestamp === null) {
                 continue;
             }
-            // A previous clean look at this interval: no deviation of the finding overlapping it.
+            if (in_array($previous->outcome, ['deviations', 'routing_failure'], true)) {
+                continue;
+            }
+            if ($previous->status !== 'completed') {
+                continue;
+            }
             $t1Base = $previous->dataTimestamp;
             break;
         }
@@ -267,7 +272,17 @@ final class AttributionService
                 return StepResult::CONTINUE;
             }
             $body = $response->body;
+            if (!AdiffParser::isUsableAdiff($body)) {
+                $this->attributions->finish($attribution->id, 'failed', 'Overpass-Antwort unbrauchbar (remark oder ohne Aktionen)');
+
+                return StepResult::CONTINUE;
+            }
             $this->cache->put($cacheKey, 'overpass', $body, $now, self::CACHE_TTL_S);
+        } elseif (!AdiffParser::isUsableAdiff($body)) {
+            $this->cache->remove($cacheKey);
+            $this->attributions->finish($attribution->id, 'failed', 'Gecachte Overpass-Antwort unbrauchbar');
+
+            return StepResult::CONTINUE;
         }
 
         $deviation = $this->deviations->find($attribution->deviationId);
@@ -277,13 +292,17 @@ final class AttributionService
             return StepResult::CONTINUE;
         }
         try {
-            $changes = AdiffParser::parse($body);
+            $candidates = CandidateRanker::rank(
+                AdiffParser::each($body),
+                $deviation->refPart,
+                $deviation->curPart,
+                $this->config->int('attribution.max_candidates'),
+            );
         } catch (\Throwable $e) {
             $this->attributions->finish($attribution->id, 'failed', $e->getMessage());
 
             return StepResult::CONTINUE;
         }
-        $candidates = CandidateRanker::rank($changes, $deviation->refPart, $deviation->curPart, $this->config->int('attribution.max_candidates'));
         $this->attributions->deleteCandidates($attribution->id);
         foreach ($candidates as $candidate) {
             $this->attributions->insertCandidate($attribution->id, $candidate);
@@ -359,10 +378,8 @@ final class AttributionService
                 return StepResult::YIELD;
             } catch (NetworkException $e) {
                 $this->logger->warning('changeset fetch failed', ['id' => $id, 'error' => $e->getMessage()]);
-                $this->attributions->finish($attributionId, 'done');
-                $this->clearChangesetState($run);
-
-                return StepResult::CONTINUE;
+                $index++;
+                continue;
             }
             $index++;
             $summary = $run->summary;
@@ -394,16 +411,20 @@ final class AttributionService
             }
             $attribution = $this->attributions->forDeviation($deviation->id);
             $cause = 'no_osm_change_found';
-            if ($attribution !== null && $attribution->status === 'done') {
+            if ($attribution === null) {
+                $cause = $engineChanged ? 'engine_or_profile_change' : 'no_osm_change_found';
+            } elseif (in_array($attribution->status, ['failed', 'skipped_limit', 'skipped_disabled'], true)) {
+                $cause = 'unknown';
+            } elseif ($attribution->status === 'done') {
                 foreach ($this->attributions->candidates($attribution->id) as $candidate) {
                     if ($candidate->score >= 0.5) {
                         $cause = 'osm_change';
                         break;
                     }
                 }
-            }
-            if ($cause === 'no_osm_change_found' && $engineChanged) {
-                $cause = 'engine_or_profile_change';
+                if ($cause === 'no_osm_change_found' && $engineChanged) {
+                    $cause = 'engine_or_profile_change';
+                }
             }
             $this->findings->setLikelyCause($deviation->findingId, $cause);
         }

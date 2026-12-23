@@ -39,54 +39,112 @@ final class CandidateRanker
     ];
 
     /**
-     * @param list<OsmChange> $changes
+     * @param list<OsmChange>|iterable<OsmChange> $changes
      * @return list<Candidate>
      */
-    public static function rank(array $changes, string $refPart, string $curPart, int $max): array
+    public static function rank(iterable $changes, string $refPart, string $curPart, int $max): array
     {
-        $ref = $refPart === '' ? [] : Polyline::decode($refPart);
-        $cur = $curPart === '' ? [] : Polyline::decode($curPart);
-        $all = [...$ref, ...$cur];
-        if ($all === []) {
+        if ($max <= 0) {
             return [];
         }
-        $projection = Projection::forPoints($all);
-        $union = new SegmentIndex($projection->toXyAll($all));
-        $inner = count($ref) >= 2 ? new SegmentIndex($projection->toXyAll(self::inner($ref))) : null;
+        $context = self::context($refPart, $curPart);
+        if ($context === null) {
+            return [];
+        }
 
         $candidates = [];
         foreach ($changes as $change) {
-            $diff = self::tagDiff($change->oldTags, $change->newTags);
-            $geometryChanged = self::geometryChanged($change);
-            $relevance = self::relevance($change, $diff, $geometryChanged);
-            if ($relevance <= 0.0 && !$geometryChanged) {
+            $candidate = self::score($change, $context);
+            if ($candidate === null) {
                 continue;
             }
-            if ($relevance <= 0.0 && $geometryChanged) {
-                $relevance = 0.5;
+            $candidates[] = $candidate;
+            if (count($candidates) > $max * 4) {
+                usort($candidates, static fn (Candidate $a, Candidate $b): int => $b->score <=> $a->score ?: $a->change->id <=> $b->change->id);
+                $candidates = array_slice($candidates, 0, $max * 2);
             }
-            $distance = self::distance($change, $projection, $union);
-            $proximity = max(0.0, 1.0 - min($distance, 100.0) / 100.0);
-            $score = $relevance * $proximity;
-            $touchesInner = $inner !== null && self::touches($change, $projection, $inner, 25.0);
-            if ($touchesInner) {
-                $score = min(1.0, $score + 0.2);
-            }
-            if ($score <= 0.0) {
-                continue;
-            }
-            $candidates[] = new Candidate(
-                $change,
-                $diff,
-                $geometryChanged,
-                $distance,
-                $score,
-                self::reasons($change, $diff, $geometryChanged, $touchesInner),
-            );
         }
         usort($candidates, static fn (Candidate $a, Candidate $b): int => $b->score <=> $a->score ?: $a->change->id <=> $b->change->id);
 
-        return array_slice($candidates, 0, max(0, $max));
+        return array_slice($candidates, 0, $max);
+    }
+
+    /**
+     * @return array{
+     *   projection:Projection,
+     *   refIndex:?SegmentIndex,
+     *   curIndex:?SegmentIndex,
+     *   inner:?SegmentIndex
+     * }|null
+     */
+    private static function context(string $refPart, string $curPart): ?array
+    {
+        $ref = $refPart === '' ? [] : Polyline::decode($refPart);
+        $cur = $curPart === '' ? [] : Polyline::decode($curPart);
+        if ($ref === [] && $cur === []) {
+            return null;
+        }
+        $projection = Projection::forPoints([...$ref, ...$cur]);
+        $refIndex = count($ref) >= 2 ? new SegmentIndex($projection->toXyAll($ref)) : null;
+        $curIndex = count($cur) >= 2 ? new SegmentIndex($projection->toXyAll($cur)) : null;
+        $inner = count($ref) >= 2 ? new SegmentIndex($projection->toXyAll(self::inner($ref))) : null;
+
+        return [
+            'projection' => $projection,
+            'refIndex' => $refIndex,
+            'curIndex' => $curIndex,
+            'inner' => $inner,
+        ];
+    }
+
+    /**
+     * @param array{projection:Projection,refIndex:?SegmentIndex,curIndex:?SegmentIndex,inner:?SegmentIndex} $context
+     */
+    private static function score(OsmChange $change, array $context): ?Candidate
+    {
+        if ($change->action === 'delete' && !$change->visible) {
+            return null;
+        }
+        if ($change->action === 'delete' && $change->changeset === null) {
+            return null;
+        }
+        $diff = self::tagDiff($change->oldTags, $change->newTags);
+        $geometryChanged = self::geometryChanged($change);
+        $relevance = self::relevance($change, $diff, $geometryChanged);
+        if ($relevance <= 0.0 && !$geometryChanged) {
+            return null;
+        }
+        if ($relevance <= 0.0 && $geometryChanged) {
+            $relevance = 0.5;
+        }
+        $distance = self::distance($change, $context['projection'], $context['refIndex'], $context['curIndex']);
+        if ($distance === null) {
+            if ($change->type === 'relation'
+                && (isset($change->newTags['type']) && $change->newTags['type'] === 'restriction'
+                    || isset($change->oldTags['type']) && $change->oldTags['type'] === 'restriction')) {
+                return new Candidate($change, $diff, $geometryChanged, 100.0, $relevance * 0.3, ['Einschränkung ohne Ortsbezug']);
+            }
+
+            return null;
+        }
+        $proximity = max(0.0, 1.0 - min($distance, 100.0) / 100.0);
+        $score = $relevance * $proximity;
+        $touchesInner = $context['inner'] !== null && self::touches($change, $context['projection'], $context['inner'], 25.0);
+        if ($touchesInner) {
+            $score = min(1.0, $score + 0.2);
+        }
+        if ($score <= 0.0) {
+            return null;
+        }
+
+        return new Candidate(
+            $change,
+            $diff,
+            $geometryChanged,
+            $distance,
+            $score,
+            self::reasons($change, $diff, $geometryChanged, $touchesInner),
+        );
     }
 
     /**
@@ -120,6 +178,11 @@ final class CandidateRanker
      */
     private static function relevance(OsmChange $change, array $diff, bool $geometryChanged): float
     {
+        if ($change->type === 'relation'
+            && (isset($change->newTags['type']) && $change->newTags['type'] === 'restriction'
+                || isset($change->oldTags['type']) && $change->oldTags['type'] === 'restriction')) {
+            return 1.0;
+        }
         if (($change->action === 'create' || $change->action === 'delete') && (isset($change->newTags['highway']) || isset($change->oldTags['highway']))) {
             return 1.0;
         }
@@ -149,7 +212,7 @@ final class CandidateRanker
     private static function geometryChanged(OsmChange $change): bool
     {
         if ($change->action === 'create' || $change->action === 'delete') {
-            return $change->type !== 'relation';
+            return $change->type !== 'relation' || $change->oldGeometry !== [] || $change->newGeometry !== [];
         }
         if (count($change->oldGeometry) !== count($change->newGeometry)) {
             return true;
@@ -163,26 +226,48 @@ final class CandidateRanker
         return false;
     }
 
-    private static function distance(OsmChange $change, Projection $projection, SegmentIndex $union): float
+    private static function distance(OsmChange $change, Projection $projection, ?SegmentIndex $refIndex, ?SegmentIndex $curIndex): ?float
     {
-        $points = [...$change->oldGeometry, ...$change->newGeometry];
+        $points = self::geometryPoints($change);
         if ($points === []) {
-            return 100.0;
+            return null;
         }
         $min = INF;
         foreach ($points as $point) {
-            $hit = $union->nearestBruteForce($projection->toXy($point));
-            if ($hit !== null) {
-                $min = min($min, $hit->distance);
+            $xy = $projection->toXy($point);
+            if ($refIndex !== null) {
+                $hit = $refIndex->nearestBruteForce($xy);
+                if ($hit !== null) {
+                    $min = min($min, $hit->distance);
+                }
+            }
+            if ($curIndex !== null) {
+                $hit = $curIndex->nearestBruteForce($xy);
+                if ($hit !== null) {
+                    $min = min($min, $hit->distance);
+                }
             }
         }
 
-        return $min === INF ? 100.0 : $min;
+        return $min === INF ? null : $min;
+    }
+
+    /** @return list<LatLon> */
+    private static function geometryPoints(OsmChange $change): array
+    {
+        if ($change->newGeometry !== []) {
+            return $change->newGeometry;
+        }
+        if ($change->oldGeometry !== []) {
+            return $change->oldGeometry;
+        }
+
+        return [];
     }
 
     private static function touches(OsmChange $change, Projection $projection, SegmentIndex $inner, float $radius): bool
     {
-        foreach ([...$change->oldGeometry, ...$change->newGeometry] as $point) {
+        foreach (self::geometryPoints($change) as $point) {
             if ($inner->within($projection->toXy($point), $radius) !== []) {
                 return true;
             }

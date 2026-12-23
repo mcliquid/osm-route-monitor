@@ -131,6 +131,7 @@ final class Kernel
             $response = match ($entry) {
                 'cron' => $kernel->handleCron($request),
                 'feed' => $kernel->handleFeed($request),
+                'smoke' => $kernel->handleSmoke($request, $root),
                 default => $kernel->handle($request),
             };
         } catch (Throwable $e) {
@@ -138,6 +139,7 @@ final class Kernel
             $response = match ($entry) {
                 'cron' => Response::text('ORM-CRON-FEHLER: Start fehlgeschlagen, siehe Fehlerlog.', 500),
                 'feed' => Response::text('', 500),
+                'smoke' => Response::text('ORM-SMOKE-FEHLER: Start fehlgeschlagen, siehe Fehlerlog.', 500),
                 default => Response::text('Interner Fehler. Details stehen im Fehlerlog des Servers.', 500),
             };
             $response = (new SecurityHeaders())->apply($response);
@@ -607,6 +609,28 @@ final class Kernel
         }
 
         return $this->container->get(SecurityHeaders::class)->apply($response);
+    }
+
+    public function handleSmoke(Request $request, string $root): Response
+    {
+        $config = $this->container->get(Config::class);
+        $given = $request->queryString('t');
+        if ($given === null || !hash_equals($config->string('cron.token'), $given)) {
+            $this->container->get(Logger::class)->warning('smoke request rejected', ['uri' => $request->uri]);
+
+            return $this->container->get(SecurityHeaders::class)->apply(Response::empty(403));
+        }
+        $results = \App\Ops\HostingSmoke::runLocal($root);
+        $failed = 0;
+        foreach ($results as $row) {
+            if (!$row['ok']) {
+                $failed++;
+            }
+        }
+
+        return $this->container->get(SecurityHeaders::class)->apply(
+            Response::text(\App\Ops\HostingSmoke::formatText($results), $failed === 0 ? 200 : 500),
+        );
     }
 
     public function handleFeed(Request $request): Response

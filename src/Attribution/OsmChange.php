@@ -17,6 +17,7 @@ final class OsmChange
      * @param array<string,string> $newTags
      * @param list<LatLon> $oldGeometry
      * @param list<LatLon> $newGeometry
+     * @param list<array{type:string,id:int,role:string}> $members
      */
     public function __construct(
         public readonly string $type,
@@ -31,6 +32,8 @@ final class OsmChange
         public readonly array $newTags,
         public readonly array $oldGeometry,
         public readonly array $newGeometry,
+        public readonly array $members = [],
+        public readonly bool $visible = true,
     ) {
     }
 

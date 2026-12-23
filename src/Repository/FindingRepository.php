@@ -81,12 +81,12 @@ final class FindingRepository
         );
     }
 
-    /** Only the "last seen" pointers move; the finding keeps the interval of the deviation it was reported with. */
-    public function touchSeen(int $id, int $runId, int $deviationId, string $nowIso): void
+    /** Only the last-seen run moves; deviation and attribution snapshot stay for display (AUDIT-017). */
+    public function touchSeen(int $id, int $runId, string $nowIso): void
     {
         $this->db->execute(
-            'UPDATE findings SET last_seen_run_id = ?, latest_deviation_id = ?, updated_at = ? WHERE id = ?',
-            [$runId, $deviationId, $nowIso, $id],
+            'UPDATE findings SET last_seen_run_id = ?, updated_at = ? WHERE id = ?',
+            [$runId, $nowIso, $id],
         );
     }
 

@@ -125,4 +125,58 @@ final class AuditRegressionTest extends TestCase
             self::assertNotNull(Polyline::decode((string) $run->geometry));
         }
     }
+
+    /** AUDIT-006 / geo.php closed loop: middle waypoint keeps forward position on the track. */
+    public function testClosedLoopManualWaypoints(): void
+    {
+        $h = new JobHarness(fake: RouteHarness::fakeForLine());
+        $loop = GeoFactory::loop(10_000.0);
+        $loop[count($loop) - 1] = $loop[0];
+        $routeId = RouteHarness::createDraft($h, $loop);
+        $runId = $h->setup->saveWaypoints($routeId, [
+            ['lat' => $loop[0]->lat, 'lon' => $loop[0]->lon],
+            ['lat' => $loop[500]->lat, 'lon' => $loop[500]->lon],
+            ['lat' => $loop[0]->lat, 'lon' => $loop[0]->lon],
+        ]);
+        $set = $h->waypointSets->find($h->runs->find($runId)?->waypointSetId ?? 0);
+        self::assertNotNull($set);
+        $positions = array_map(static fn ($w): float => $w->gpxPosM, $set->plan->waypoints);
+        self::assertEqualsWithDelta(0.0, $positions[0], 1.0);
+        self::assertGreaterThan(2000.0, $positions[1]);
+        self::assertLessThan(8000.0, $positions[1]);
+        self::assertGreaterThan(9000.0, $positions[2]);
+    }
+
+    /** AUDIT-003 / cancel.php: routing_failure must not expose a „current“ download geometry. */
+    public function testRoutingFailureDoesNotPublishCurrentRoutingGeometry(): void
+    {
+        $h = new JobHarness(fake: RouteHarness::fakeForLine());
+        $routeId = RouteHarness::activeRoute($h);
+        $h->fake->addFailure(500.0, 1500.0, ErrorClass::ROUTING_FAILURE);
+        $h->scheduler->enqueueManual($routeId, true);
+        $h->drain(budgetS: 120, maxSlices: 30);
+        $download = $h->routeService->download($h->routes->find($routeId), 'current');
+        self::assertTrue($download === null || $download === '');
+    }
+
+    /** AUDIT-017: „seen“ updates last_seen_run_id only, not the deviation snapshot on the finding. */
+    public function testTouchSeenPreservesLatestDeviation(): void
+    {
+        $h = new JobHarness(fake: RouteHarness::fakeForLine(3000.0));
+        $routeId = RouteHarness::activeRoute($h);
+        $h->fake->addDetour(500.0, 1800.0, RouteHarness::detourNorth(500.0, 1800.0, 300.0));
+        $h->scheduler->enqueueManual($routeId, true);
+        $h->drain(budgetS: 120, maxSlices: 30);
+        $findingId = (int) $h->db->fetchValue('SELECT id FROM findings WHERE route_id = ?', [$routeId]);
+        $deviationBefore = (int) $h->db->fetchValue('SELECT latest_deviation_id FROM findings WHERE id = ?', [$findingId]);
+        self::assertGreaterThan(0, $deviationBefore);
+
+        $h->clock->advance('+31 minutes');
+        $h->fake->setDataVersion(new DataVersion('fp-same', Time::parse('2027-01-16T00:00:00Z')));
+        $h->scheduler->enqueueManual($routeId, true);
+        $h->drain(budgetS: 120, maxSlices: 30);
+        $deviationAfter = (int) $h->db->fetchValue('SELECT latest_deviation_id FROM findings WHERE id = ?', [$findingId]);
+        self::assertSame($deviationBefore, $deviationAfter);
+        self::assertNotNull($h->db->fetchOne("SELECT id FROM finding_events WHERE finding_id = ? AND type = 'seen'", [$findingId]));
+    }
 }

@@ -22,6 +22,7 @@
     var map = window.OrmMap.create(element);
     var bounds = [];
     var markers = [];
+    var selectedLeg = Math.max(0, waypoints.length - 2);
 
     function decode(encoded) {
         if (!encoded) {
@@ -80,6 +81,13 @@
         }
         waypoints.forEach(function (wp, index) {
             var li = document.createElement('li');
+            if (index > 0 && index < waypoints.length) {
+                var legIdx = index - 1;
+                if (legIdx === selectedLeg) {
+                    li.className = 'waypoint-leg-selected';
+                }
+            }
+            li.tabIndex = 0;
             var text = document.createTextNode(
                 (index + 1) + ': ' +
                 Number(wp.lat).toFixed(5) + ', ' + Number(wp.lon).toFixed(5) +
@@ -88,6 +96,19 @@
                 (wp.suspicious ? ' ✕' : '')
             );
             li.appendChild(text);
+            li.addEventListener('click', function (ev) {
+                if (ev.target && ev.target.tagName === 'BUTTON') {
+                    return;
+                }
+                if (index === 0) {
+                    selectedLeg = 0;
+                } else if (index === waypoints.length - 1) {
+                    selectedLeg = Math.max(0, waypoints.length - 2);
+                } else {
+                    selectedLeg = index - 1;
+                }
+                renderList();
+            });
             if (!wp.locked && waypoints.length > 2) {
                 var btn = document.createElement('button');
                 btn.type = 'button';
@@ -159,7 +180,7 @@
         if (!e.originalEvent || !e.originalEvent.shiftKey) {
             return;
         }
-        var insertAt = Math.max(1, waypoints.length - 1);
+        var insertAt = Math.max(1, Math.min(selectedLeg + 1, waypoints.length - 1));
         waypoints.splice(insertAt, 0, {
             lat: e.latlng.lat,
             lon: e.latlng.lng,
@@ -192,7 +213,9 @@
 
     var hint = document.createElement('p');
     hint.className = 'muted';
-    hint.appendChild(document.createTextNode('Marker ziehen zum Verschieben. Umschalt+Klick fügt einen Stützpunkt ein.'));
+    hint.appendChild(document.createTextNode(
+        'Marker ziehen zum Verschieben. Stützpunkt in der Liste anklicken wählt die Teilstrecke. Umschalt+Klick fügt dort einen Stützpunkt ein.'
+    ));
     if (element.parentNode) {
         element.parentNode.insertBefore(hint, element.nextSibling);
     }

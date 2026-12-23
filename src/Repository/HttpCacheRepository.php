@@ -57,6 +57,11 @@ final class HttpCacheRepository
         return $this->db->execute('DELETE FROM http_cache WHERE expires_at <= ?', [Time::iso($now)]);
     }
 
+    public function remove(string $key): void
+    {
+        $this->db->execute('DELETE FROM http_cache WHERE cache_key = ?', [self::hash($key)]);
+    }
+
     private static function hash(string $key): string
     {
         return hash('sha256', $key);

@@ -26,6 +26,17 @@ final class NetTest extends TestCase
         return $h->http->request($provider, $usage, 'GET', self::URL);
     }
 
+    /** HTTP 200 on the brouter bucket alone does not clear the circuit (AUDIT-011); callers confirm after validation. */
+    private function getConfirmed(NetHarness $h, string $provider = 'brouter', string $usage = 'brouter'): HttpResponse
+    {
+        $response = $this->get($h, $provider, $usage);
+        if ($usage === 'brouter' && $response->status === 200) {
+            $h->http->confirmSuccess($provider);
+        }
+
+        return $response;
+    }
+
     /** T-NET-01 */
     public function testSecondRequestWaitsForTheMinimumPause(): void
     {
@@ -137,6 +148,21 @@ final class NetTest extends TestCase
     }
 
     /** T-NET-04 */
+    public function testHttp200WithoutConfirmDoesNotClearBrouterBackoff(): void
+    {
+        $h = new NetHarness();
+        $h->client->pushStatus(429, 'slow down', ['Retry-After' => '120']);
+        $this->get($h);
+        $until = $h->state->get('brouter')->backoffUntil;
+        self::assertNotNull($until);
+        $h->clock->advance('+121 seconds');
+        $h->client->pushStatus(200);
+        $this->get($h);
+        self::assertEquals($until, $h->state->get('brouter')->backoffUntil, 'raw HTTP 200 must not reset backoff');
+        $h->http->confirmSuccess('brouter');
+        self::assertNull($h->state->get('brouter')->backoffUntil);
+    }
+
     public function testRetryAfterSecondsSetsBackoffUntil(): void
     {
         $h = new NetHarness();
@@ -159,7 +185,7 @@ final class NetTest extends TestCase
 
         $h->clock->advance('+121 seconds');
         $h->client->pushStatus(200);
-        $this->get($h);
+        $this->getConfirmed($h);
         self::assertNull($h->state->get('brouter')->backoffUntil, 'success clears the backoff');
     }
 
@@ -236,7 +262,7 @@ final class NetTest extends TestCase
         // A successful probe closes the circuit completely.
         $h->clock->advance('+7201 seconds');
         $h->client->pushStatus(200);
-        $this->get($h);
+        $this->getConfirmed($h);
         $state = $h->state->get('brouter');
         self::assertSame(0, $state->consecutiveFailures);
         self::assertNull($state->circuitOpenUntil);

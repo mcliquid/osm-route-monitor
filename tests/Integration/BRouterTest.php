@@ -133,7 +133,9 @@ final class BRouterTest extends TestCase
     public function testRequestUrl(): void
     {
         $h = new NetHarness();
-        $h->client->pushStatus(200, Fixtures::read(self::FIXTURE));
+        $h->client->pushStatus(200, '{"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"LineString",'
+            . '"coordinates":[[2.600000,39.500000],[2.700000,39.600000],[-3.123457,-0.000000]]},'
+            . '"properties":{"track-length":"1000","messages":[]}}]}');
 
         $h->brouter->route(new RoutingRequest(
             [new LatLon(39.5, 2.6), new LatLon(39.6, 2.7), new LatLon(-0.0000004, -3.1234567)],

@@ -78,6 +78,11 @@ final class AdiffParser
         }
         $secondary = $new !== null ? $old : null;
 
+        $visible = true;
+        if ($action === 'delete' && $old !== null && array_key_exists('visible', $old)) {
+            $visible = (bool) $old['visible'];
+        }
+
         return new OsmChange(
             $primary['type'],
             $primary['id'],
@@ -91,6 +96,8 @@ final class AdiffParser
             $new['tags'] ?? [],
             $old['geometry'] ?? [],
             $new['geometry'] ?? [],
+            $new['members'] ?? $old['members'] ?? [],
+            $visible,
         );
     }
 
@@ -136,6 +143,19 @@ final class AdiffParser
             }
         }
 
+        $members = [];
+        if ($el->localName === 'relation') {
+            foreach ($el->childNodes as $child) {
+                if ($child instanceof \DOMElement && $child->localName === 'member') {
+                    $type = $child->getAttribute('type');
+                    $ref = (int) $child->getAttribute('ref');
+                    if ($type !== '' && $ref > 0) {
+                        $members[] = ['type' => $type, 'id' => $ref, 'role' => $child->getAttribute('role')];
+                    }
+                }
+            }
+        }
+
         return [
             'type' => $el->localName,
             'id' => (int) $el->getAttribute('id'),
@@ -143,8 +163,22 @@ final class AdiffParser
             'changeset' => $el->hasAttribute('changeset') ? (int) $el->getAttribute('changeset') : null,
             'user' => $el->hasAttribute('user') ? $el->getAttribute('user') : null,
             'timestamp' => $el->hasAttribute('timestamp') ? $el->getAttribute('timestamp') : null,
+            'visible' => !$el->hasAttribute('visible') || $el->getAttribute('visible') !== 'false',
             'tags' => $tags,
             'geometry' => $geometry,
+            'members' => $members,
         ];
+    }
+
+    public static function isUsableAdiff(string $body): bool
+    {
+        if (preg_match('/<!DOCTYPE/i', $body) === 1) {
+            return false;
+        }
+        if (preg_match('/<remark\b/i', $body) === 1) {
+            return false;
+        }
+
+        return str_contains($body, '<action');
     }
 }

@@ -106,11 +106,23 @@ final class PoliteHttp
             $this->breaker->recordFailure($provider, 'HTTP 429', $retryAfter, true);
         } elseif ($status >= 500) {
             $this->breaker->recordFailure($provider, 'HTTP ' . $status);
-        } else {
+        } elseif ($usageKey !== 'brouter') {
             $this->breaker->recordSuccess($provider);
         }
 
         return $response;
+    }
+
+    /** After a semantically valid BRouter route body was parsed (AUDIT-011). */
+    public function confirmSuccess(string $provider): void
+    {
+        $this->breaker->recordSuccess($provider);
+    }
+
+    /** Invalid HTTP 200 body: treat as provider failure (AUDIT-011). */
+    public function recordSemanticFailure(string $provider, string $reason): void
+    {
+        $this->breaker->recordFailure($provider, $reason);
     }
 
     /** @throws BudgetExceeded */

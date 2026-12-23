@@ -88,6 +88,11 @@ h1 {
     color: var(--muted);
 }
 
+#waypoint-list li.waypoint-leg-selected {
+    background: color-mix(in srgb, var(--accent, #1f5fbf) 12%, transparent);
+    border-radius: 4px;
+}
+
 .form {
     display: flex;
     flex-direction: column;
