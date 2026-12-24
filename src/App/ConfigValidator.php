@@ -192,8 +192,8 @@ final class ConfigValidator
         }
 
         $token = $get('cron.token');
-        if (is_string($token) && $token !== '' && preg_match('/^[0-9a-fA-F]{32,}$/', $token) !== 1) {
-            $errors[] = "'cron.token' muss aus mindestens 32 Hex-Zeichen bestehen (php -r \"echo bin2hex(random_bytes(32));\").";
+        if (is_string($token) && $token !== '' && preg_match('/^[0-9a-fA-F]{64}$/', $token) !== 1) {
+            $errors[] = "'cron.token' muss aus genau 64 Hex-Zeichen (32 Bytes) bestehen (php -r \"echo bin2hex(random_bytes(32));\").";
         }
 
         $provider = $get('routing.provider');

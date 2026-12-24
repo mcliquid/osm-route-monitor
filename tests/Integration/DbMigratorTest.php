@@ -72,6 +72,7 @@ final class DbMigratorTest extends TestCase
             'trg_reference_immutable',
             'trg_reference_immutable_meta',
             'trg_reference_no_delete',
+            'trg_reference_no_direct_confirm',
             'trg_route_soft_delete_required',
         ], $triggers);
     }

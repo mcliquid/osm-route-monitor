@@ -47,6 +47,25 @@ final class SchedulerTest extends TestCase
         self::assertLessThanOrEqual(1, $running);
     }
 
+    /** T-SCHED-03a: configured interval below one week still schedules at least seven days apart. */
+    public function testShortConfiguredIntervalUsesMinimumSevenDaySchedule(): void
+    {
+        $h = new JobHarness(fake: RouteHarness::fakeForLine(3000.0));
+        $routeId = RouteHarness::createDraft($h, GeoFactory::line(3000.0), 'Kurzintervall', 2);
+        RouteHarness::setupCandidate($h, $routeId);
+        RouteHarness::confirm($h, $routeId);
+
+        $h->routes->setSchedule($routeId, null, Time::iso($h->clock->now()->modify('-1 minute')));
+        $h->scheduler->enqueueDue();
+        $h->drain(budgetS: 300, maxSlices: 200);
+
+        $route = $h->routes->find($routeId);
+        self::assertNotNull($route?->lastOkAt);
+        $finished = Time::parse($route->lastOkAt);
+        $next = Time::parse((string) $route->nextCheckAt);
+        self::assertSame($finished->modify('+7 days')->getTimestamp(), $next->getTimestamp());
+    }
+
     /** T-SCHED-03 */
     public function testAfterCompletedScheduledRunNextCheckIsFinishedPlusInterval(): void
     {

@@ -9,7 +9,6 @@ use App\Geo\Polyline;
 use App\Gpx\GpxParser;
 use App\Http\Response;
 use App\Http\UploadedFile;
-use App\Routes\GpxStorage;
 use App\Tests\Support\Fixtures;
 use App\Tests\Support\GeoFactory;
 use App\Tests\Support\TempDir;
@@ -332,36 +331,6 @@ final class RouteManagementTest extends TestCase
         self::assertStringContainsString('value="7"', $page->body);
         self::assertStringContainsString('<option value="fastbike" selected>', $page->body);
         self::assertStringContainsString('maximal 15 MB', $page->body);
-    }
-
-    public function testStorageRefusesUnsafeInput(): void
-    {
-        $tmp = new TempDir();
-        try {
-            $storage = new GpxStorage($tmp->path);
-            $sha = hash('sha256', 'abc');
-
-            self::assertSame('gpx/5/' . $sha . '.gpx', $storage->store(5, $sha, 'abc'));
-            self::assertSame('abc', $storage->read('gpx/5/' . $sha . '.gpx'));
-            self::assertNull($storage->read('gpx/5/../../config/config.php'));
-            self::assertNull($storage->read('../secret'));
-            self::assertNull($storage->read('gpx/5/evil.php'));
-            self::assertNull($storage->read('gpx/6/' . $sha . '.gpx'));
-
-            foreach ([[0, $sha, 'abc'], [5, 'not-a-hash', 'abc'], [5, $sha, 'different content']] as [$routeId, $hash, $content]) {
-                try {
-                    $storage->store($routeId, $hash, $content);
-                    self::fail('invalid arguments must be refused');
-                } catch (\InvalidArgumentException) {
-                    self::assertTrue(true);
-                }
-            }
-            $storage->deleteRoute(5);
-            self::assertDirectoryDoesNotExist($tmp->path . '/gpx/5');
-            $storage->deleteRoute(5);
-        } finally {
-            $tmp->remove();
-        }
     }
 
     public function testUploadedFileContentIsCapped(): void

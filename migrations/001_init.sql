@@ -101,6 +101,13 @@ BEGIN
   SELECT RAISE(ABORT, 'confirmed reference cannot be deleted');
 END;
 
+CREATE TRIGGER trg_reference_no_direct_confirm
+BEFORE INSERT ON reference_routes
+WHEN NEW.status = 'confirmed' OR NEW.confirmed_at IS NOT NULL
+BEGIN
+  SELECT RAISE(ABORT, 'reference must be confirmed from candidate');
+END;
+
 CREATE TABLE runs (
   id               INTEGER PRIMARY KEY,
   route_id         INTEGER NOT NULL REFERENCES routes(id) ON DELETE CASCADE,

@@ -6,6 +6,10 @@ namespace App\Controller;
 
 use App\App\Config;
 use App\App\View;
+use App\Http\Csrf;
+use App\Http\Flash;
+use App\Http\Request;
+use App\Http\Response;
 use App\Net\NetPolicy;
 use App\Net\UsageLimiter;
 use App\Notify\Notifier;
@@ -14,8 +18,6 @@ use App\Repository\FindingRepository;
 use App\Repository\ProviderStateRepository;
 use App\Repository\RouteRepository;
 use App\Repository\RunRepository;
-use App\Http\Request;
-use App\Http\Response;
 
 final class HomeController
 {
@@ -29,12 +31,15 @@ final class HomeController
         private readonly Maintenance $maintenance,
         private readonly Notifier $notifier,
         private readonly Config $config,
+        private readonly Csrf $csrf,
+        private readonly Flash $flash,
     ) {
     }
 
     /** @param array<string,string> $params */
     public function index(Request $request, array $params = []): Response
     {
+        unset($request, $params);
         $open = $this->findings->openCounts();
         $rows = [];
         foreach ($this->routes->listActive() as $route) {
@@ -63,5 +68,17 @@ final class HomeController
             'suppressedMails' => $this->notifier->recentlySuppressed(),
             'timezone' => $this->config->string('app.timezone_display'),
         ]));
+    }
+
+    /** @param array<string,string> $params */
+    public function releaseProvider(Request $request, array $params = []): Response
+    {
+        unset($params);
+        $this->csrf->verify($request);
+        $this->providers->recordSuccess(NetPolicy::BROUTER);
+        $this->flash->add('info', 'Routing-Dienst manuell freigegeben.');
+        $this->flash->add('info', 'Automatische Anfragen an BRouter werden wieder gestartet, sobald die Sperre aufgehoben ist.');
+
+        return Response::redirect('/');
     }
 }

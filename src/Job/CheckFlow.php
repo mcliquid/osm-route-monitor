@@ -9,14 +9,12 @@ use App\Compare\Deviation;
 use App\Compare\RouteComparator;
 use App\Compare\RouteLine;
 use App\Db\Database;
-use App\Finding\FindingService;
 use App\Geo\BoundingBox;
 use App\Geo\LatLon;
 use App\Geo\Polyline;
 use App\Geo\Track;
 use App\Planning\AssembledRoute;
 use App\Planning\Chunk;
-use App\Planning\ChunkPlanner;
 use App\Planning\ReferenceBuilder;
 use App\Planning\WaypointPlan;
 use App\Planning\WaypointSnap;
@@ -24,10 +22,10 @@ use App\Net\BudgetExceeded;
 use App\Routing\RoutingProvider;
 use App\Repository\ChunkRecord;
 use App\Repository\ChunkRepository;
+use App\Repository\FindingRepository;
 use App\Repository\ReferenceRecord;
 use App\Repository\ReferenceRepository;
 use App\Repository\RouteRepository;
-use App\Repository\Row;
 use App\Repository\RunRecord;
 use App\Repository\RunRepository;
 use App\Repository\WaypointSetRepository;
@@ -35,6 +33,7 @@ use App\Routing\RoutingResult;
 use App\Routing\WaySegment;
 use App\Support\Clock;
 use App\Support\Time;
+use Throwable;
 
 /**
  * Scheduled and manual check runs (SPECIFICATION sections 8 and 9).
@@ -51,19 +50,22 @@ final class CheckFlow
         private readonly ChunkRepository $chunks,
         private readonly RoutingProvider $provider,
         private readonly RoutingStep $routing,
-        private readonly FindingService $findings,
         private readonly RunCompletion $completion,
+        private readonly RunGuards $guards,
+        private readonly FindingRepository $findings,
         private readonly CompareConfig $compare,
     ) {
     }
 
     public function step(RunRecord $run, Budget $budget): StepResult
     {
+        if ($this->guards->abortIfExpired($run)) {
+            return StepResult::CONTINUE;
+        }
+
         return match ($run->status) {
             'waiting' => $this->beginRouting($run),
-            'running' => $run->flag('compared')
-                ? $this->resumeAfterCompare($run)
-                : ($run->phase() === 'compare' ? $this->compare($run) : $this->routeOrAdvance($run, $budget)),
+            'running' => $run->phase() === 'compare' ? $this->compare($run) : $this->routeOrAdvance($run, $budget),
             default => StepResult::YIELD,
         };
     }
@@ -93,10 +95,26 @@ final class CheckFlow
 
             return StepResult::CONTINUE;
         }
-        if (!$this->runs->tryAdvanceStatus($run->id, 'waiting', 'running', Time::iso($this->clock->now()))) {
+
+        $nowIso = Time::iso($this->clock->now());
+        try {
+            $advanced = $this->db->transaction(function () use ($run, $reference, $nowIso): bool {
+                if (!$this->runs->tryAdvanceStatus($run->id, 'waiting', 'running', $nowIso)) {
+                    return false;
+                }
+                $this->createChunks($run, $reference);
+
+                return true;
+            });
+        } catch (Throwable $e) {
+            $this->guards->recordLocalFailure($run, 'Abschnitte konnten nicht angelegt werden');
+
+            return StepResult::CONTINUE;
+        }
+
+        if (!$advanced) {
             return $this->runs->isActive($run->id) ? StepResult::YIELD : StepResult::CONTINUE;
         }
-        $this->createChunks($run, $reference);
 
         return StepResult::CONTINUE;
     }
@@ -124,6 +142,13 @@ final class CheckFlow
 
         $plan = $this->waypointSets->findForRun($run->id)->plan;
         $result = $this->routing->step($run, $plan, $route->profile, $budget);
+        if ($result === StepResult::STOP) {
+            $summary = $run->summary;
+            $summary['waiting_for_budget'] = true;
+            $this->runs->setSummary($run->id, $summary);
+
+            return StepResult::STOP;
+        }
         if ($result !== null) {
             return $result;
         }
@@ -136,6 +161,7 @@ final class CheckFlow
         $this->captureProviderMeta($run, $route);
         $summary = $run->summary;
         $summary['phase'] = 'compare';
+        unset($summary['waiting_for_budget']);
         $this->runs->setSummary($run->id, $summary);
 
         return StepResult::CONTINUE;
@@ -143,12 +169,15 @@ final class CheckFlow
 
     private function compare(RunRecord $run): StepResult
     {
-        if ($run->flag('compared')) {
-            return $this->resumeAfterCompare($run);
-        }
         if ($this->shouldCancel($run)) {
             return StepResult::CONTINUE;
         }
+        $fresh = $this->runs->find($run->id);
+        if ($fresh === null || $fresh->status === 'completed') {
+            return StepResult::CONTINUE;
+        }
+        $run = $fresh;
+
         $reference = $run->referenceId === null ? null : $this->references->find($run->referenceId);
         if ($reference === null) {
             $this->completion->finishTechnical($run, 'Referenz fehlt');
@@ -163,7 +192,7 @@ final class CheckFlow
         $chunkRows = $this->chunks->forRun($run->id);
         $counts = $this->chunks->statusCounts($run->id);
         if ($counts['done'] === 0 && $counts['no_route'] === 0) {
-            $this->completion->finishTechnical($run, 'Alle Chunks technisch fehlgeschlagen');
+            $this->completion->finishTechnical($run, 'Alle Abschnitte technisch fehlgeschlagen');
 
             return StepResult::CONTINUE;
         }
@@ -204,7 +233,6 @@ final class CheckFlow
         }
 
         $coverage = self::coverage($reference, $chunkRows);
-        $attribute = [];
         $route = $this->routes->find($run->routeId);
         if ($route === null || $run->referenceId !== $route->referenceId) {
             $this->runs->cancel($run->id, Time::iso($this->clock->now()), 'Referenz gewechselt');
@@ -212,69 +240,41 @@ final class CheckFlow
             return StepResult::CONTINUE;
         }
 
-        $this->db->transaction(function () use (
-            $run,
-            $reference,
-            $assembled,
-            $storedGeometry,
-            $snaps,
-            $deviations,
-            $outcome,
-            $engineChanged,
-            $partial,
-            $coverageComplete,
-            $coverage,
-            &$attribute,
-        ): void {
-            if (!$this->runs->isActive($run->id)) {
-                return;
-            }
-            $fresh = $this->runs->find($run->id);
-            if ($fresh === null || $fresh->status !== 'running') {
-                return;
-            }
-            $this->runs->saveResult(
-                $run->id,
+        $routeBefore = $this->routes->find($run->routeId);
+        $nextBefore = $routeBefore?->nextCheckAt;
+        $findingCountBefore = $this->findings->countForRoute($run->routeId);
+
+        try {
+            $this->completion->publishCheckSuccess(
+                $run,
+                $reference,
                 $storedGeometry,
                 $assembled->geometryLengthM(),
-                Row::encode(array_map(static fn (WaypointSnap $s) => $s->toArray(), $snaps)),
+                \App\Repository\Row::encode(array_map(static fn (WaypointSnap $s) => $s->toArray(), $snaps)),
                 $assembled->engineVersion,
                 $outcome,
+                $deviations,
+                $coverage,
+                $engineChanged,
+                $partial,
+                $coverageComplete,
             );
-            $fresh = $this->runs->find($run->id);
-            if ($fresh === null || $fresh->status !== 'running') {
-                return;
+        } catch (Throwable $e) {
+            $published = $this->runs->find($run->id);
+            $routeAfter = $this->routes->find($run->routeId);
+            $findingCountAfter = $this->findings->countForRoute($run->routeId);
+            if (
+                $published !== null
+                && $published->status === 'completed'
+                || $findingCountAfter > $findingCountBefore
+                || ($routeAfter?->nextCheckAt !== $nextBefore && $routeAfter?->lastOkAt !== null)
+            ) {
+                throw $e;
             }
-            $attribute = $this->findings->ingestRun($fresh, $reference->id, $deviations, $coverage, $engineChanged, $partial);
-            $summary = $fresh->summary;
-            $summary['compared'] = true;
-            $summary['partial'] = $partial;
-            $summary['engine_changed'] = $engineChanged;
-            $summary['coverage_complete'] = $coverageComplete;
-            $summary['deviation_count'] = count($deviations);
-            $summary['attribute'] = $attribute;
-            $this->runs->setSummary($run->id, $summary);
-        });
+            $this->guards->recordLocalFailure($run, 'Veröffentlichung fehlgeschlagen');
 
-        if ($this->runs->find($run->id)?->flag('compared')) {
-            return $this->resumeAfterCompare($run);
-        }
-
-        return StepResult::CONTINUE;
-    }
-
-    private function resumeAfterCompare(RunRecord $run): StepResult
-    {
-        if (!$run->flag('compared')) {
-            return StepResult::YIELD;
-        }
-        if ($run->status !== 'running') {
             return StepResult::CONTINUE;
         }
-        $engineChanged = $run->flag('engine_changed');
-        $partial = $run->flag('partial');
-        $coverageComplete = $run->flag('coverage_complete');
-        $this->completion->completeCheck($run, $engineChanged, $partial, $coverageComplete);
 
         return StepResult::CONTINUE;
     }

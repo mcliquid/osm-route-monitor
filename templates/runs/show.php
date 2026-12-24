@@ -31,6 +31,13 @@ declare(strict_types=1);
         <?php if ($run->errorMessage !== null && $run->errorMessage !== ''): ?>
             <dt>Hinweis</dt><dd><?= e($run->errorMessage) ?></dd>
         <?php endif; ?>
+        <?php if (($run->summary['mail_delivery'] ?? '') === 'failed'): ?>
+            <dt>Mail</dt>
+            <dd class="alert alert-warning"><?= e((string) ($run->summary['mail_delivery_error'] ?? 'Versand fehlgeschlagen')) ?></dd>
+        <?php elseif (!empty($run->summary['waiting_for_budget'])): ?>
+            <dt>Fortsetzung</dt>
+            <dd>Wartet auf Zeitbudget – wird im nächsten Cron-Aufruf fortgesetzt.</dd>
+        <?php endif; ?>
     </dl>
 </section>
 

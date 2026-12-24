@@ -35,7 +35,6 @@ final class RouteService
         private readonly RouteRepository $routes,
         private readonly ReferenceRepository $references,
         private readonly RunRepository $runs,
-        private readonly GpxStorage $storage,
         private readonly GpxValidator $validator,
         private readonly Clock $clock,
         private readonly Logger $logger,
@@ -129,7 +128,6 @@ final class RouteService
             $this->routes->markDeleted($id, $now);
             $this->routes->purge($id);
         });
-        $this->storage->deleteRoute($id);
         $this->logger->info('route deleted', ['route_id' => $id]);
     }
 

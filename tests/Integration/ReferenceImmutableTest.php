@@ -69,6 +69,34 @@ final class ReferenceImmutableTest extends TestCase
         self::assertSame('superseded', $this->db->fetchValue('SELECT status FROM reference_routes WHERE id = ?', [$this->confirmedId]));
     }
 
+    public function testConfirmedReferenceCannotBeInsertedDirectly(): void
+    {
+        $this->expectException(PDOException::class);
+        $this->expectExceptionMessage('reference must be confirmed from candidate');
+        $this->db->execute(
+            "INSERT INTO reference_routes (route_id, waypoints, status, geometry, length_m, chunks, way_segments, waypoint_snaps,
+                engine_version, profile, created_at, confirmed_at)
+             VALUES (?, '[]', 'confirmed', 'x', 1, '[]', '[]', '[]', 'e', 'fastbike', '2027-01-15T12:00:00Z', '2027-01-15T12:00:00Z')",
+            [$this->routeId],
+        );
+    }
+
+    public function testReplaceCannotOverwriteConfirmedReferenceRow(): void
+    {
+        try {
+            $this->db->execute(
+                "INSERT OR REPLACE INTO reference_routes (id, route_id, waypoints, status, geometry, length_m, chunks, way_segments,
+                    waypoint_snaps, engine_version, profile, created_at, confirmed_at)
+                 VALUES (?, ?, '[]', 'confirmed', 'evil', 1, '[]', '[]', '[]', 'e', 'fastbike', '2027-01-15T12:00:00Z', '2027-01-15T12:00:00Z')",
+                [$this->confirmedId, $this->routeId],
+            );
+            self::fail('REPLACE on a confirmed reference must be rejected.');
+        } catch (PDOException) {
+            // DELETE (confirmed row) or INSERT (direct confirm) must abort REPLACE.
+        }
+        self::assertSame('geom', $this->db->fetchValue('SELECT geometry FROM reference_routes WHERE id = ?', [$this->confirmedId]));
+    }
+
     public function testCandidateGeometryMayChange(): void
     {
         $candidateId = DbFixtures::insertReference($this->db, $this->routeId, '[]', 'candidate', null);

@@ -49,6 +49,20 @@ if ($lastCron !== null && $lastCron !== '') {
                 <?php endif; ?>
             <?php endforeach; ?>
         </ul>
+        <?php
+        $brouter = $providers['brouter'] ?? null;
+        $circuitOpen = $brouter !== null && $brouter->circuitOpenUntil !== null;
+        ?>
+        <?php if ($circuitOpen): ?>
+            <form method="post" action="/provider/release" class="inline-form section-gap">
+                <input type="hidden" name="_csrf" value="<?= e($csrfToken) ?>">
+                <p class="alert alert-warning">
+                    BRouter ist gesperrt (Circuit offen bis <?= e($fmt->dateTime(\App\Support\Time::iso($brouter->circuitOpenUntil))) ?>).
+                    Automatische Anfragen bleiben aus, bis Sie nach Prüfung von User-Agent und Volumen freigeben.
+                </p>
+                <button type="submit" class="button">BRouter manuell freigeben</button>
+            </form>
+        <?php endif; ?>
         <p class="<?= e($cronStale ? 'alert alert-warning' : 'muted') ?>">
             Letzter Cron-Lauf: <?= e($fmt->dateTime($lastCron)) ?>
             <?php if ($cronStale): ?> (älter als 1 Stunde)<?php endif; ?>

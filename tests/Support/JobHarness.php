@@ -39,7 +39,6 @@ use App\Repository\ReferenceRepository;
 use App\Repository\RouteRepository;
 use App\Repository\RunRepository;
 use App\Repository\WaypointSetRepository;
-use App\Routes\GpxStorage;
 use App\Routes\RouteService;
 use App\Routing\DataVersion;
 use App\Routing\FakeRoutingProvider;
@@ -88,7 +87,6 @@ final class JobHarness
     public readonly Maintenance $maintenance;
     public readonly WorkerLock $workerLock;
     public readonly JobRunner $runner;
-    public readonly GpxStorage $gpx;
 
     /** @param array<string,mixed> $configExtra */
     public function __construct(
@@ -170,13 +168,11 @@ final class JobHarness
             $this->provider = $this->fake;
         }
 
-        $this->gpx = new GpxStorage($this->tmp->path);
         $this->routeService = new RouteService(
             $this->db,
             $this->routes,
             $this->references,
             $this->runs,
-            $this->gpx,
             new GpxValidator(GpxLimits::fromConfig($this->config)),
             $this->clock,
             $logger,
@@ -248,7 +244,8 @@ final class JobHarness
             $chunkConfig,
         );
 
-        $completion = new RunCompletion($this->db, $this->clock, $this->runs, $this->scheduler, $this->notifier, $logger);
+        $completion = new RunCompletion($this->db, $this->clock, $this->runs, $this->scheduler, $this->findings, $this->notifier, $logger);
+        $guards = new \App\Job\RunGuards($this->clock, $this->runs, $completion);
 
         $this->checks = new CheckFlow(
             $this->db,
@@ -260,8 +257,9 @@ final class JobHarness
             $this->chunks,
             $this->provider,
             $routingStep,
-            $this->findings,
             $completion,
+            $guards,
+            $this->findingsRepo,
             $compare,
         );
 

@@ -30,6 +30,7 @@ use App\Job\JobRunner;
 use App\Ops\WorkerLock;
 use App\Job\RoutingStep;
 use App\Job\RunCompletion;
+use App\Job\RunGuards;
 use App\Job\Scheduler;
 use App\Job\SetupFlow;
 use App\Net\AlertSink;
@@ -59,7 +60,6 @@ use App\Repository\ReferenceRepository;
 use App\Repository\RouteRepository;
 use App\Repository\RunRepository;
 use App\Repository\WaypointSetRepository;
-use App\Routes\GpxStorage;
 use App\Routes\RouteService;
 use App\Routing\BRouterProvider;
 use App\Routing\FakeRoutingProvider;
@@ -180,14 +180,12 @@ final class Kernel
         ));
 
         self::registerRepositories($c);
-        $c->set(GpxStorage::class, static fn (): GpxStorage => new GpxStorage($dataDir));
         $c->set(GpxValidator::class, static fn (Container $c): GpxValidator => new GpxValidator(GpxLimits::fromConfig($c->get(Config::class))));
         $c->set(RouteService::class, static fn (Container $c): RouteService => new RouteService(
             $c->get(Database::class),
             $c->get(RouteRepository::class),
             $c->get(ReferenceRepository::class),
             $c->get(RunRepository::class),
-            $c->get(GpxStorage::class),
             $c->get(GpxValidator::class),
             $c->get(Clock::class),
             $c->get(Logger::class),
@@ -361,8 +359,14 @@ final class Kernel
             $c->get(Clock::class),
             $c->get(RunRepository::class),
             $c->get(Scheduler::class),
+            $c->get(FindingService::class),
             $c->get(Notifier::class),
             $c->get(Logger::class),
+        ));
+        $c->set(RunGuards::class, static fn (Container $c): RunGuards => new RunGuards(
+            $c->get(Clock::class),
+            $c->get(RunRepository::class),
+            $c->get(RunCompletion::class),
         ));
         $c->set(CheckFlow::class, static fn (Container $c): CheckFlow => new CheckFlow(
             $c->get(Database::class),
@@ -374,8 +378,9 @@ final class Kernel
             $c->get(ChunkRepository::class),
             $c->get(RoutingProvider::class),
             $c->get(RoutingStep::class),
-            $c->get(FindingService::class),
             $c->get(RunCompletion::class),
+            $c->get(RunGuards::class),
+            $c->get(FindingRepository::class),
             $c->get(CompareConfig::class),
         ));
         $c->set(WorkerLock::class, static fn (Container $c): WorkerLock => new WorkerLock(
@@ -407,6 +412,8 @@ final class Kernel
             $c->get(Maintenance::class),
             $c->get(Notifier::class),
             $c->get(Config::class),
+            $c->get(Csrf::class),
+            $c->get(Flash::class),
         ));
         $c->set(RouteController::class, static fn (Container $c): RouteController => new RouteController(
             $c->get(View::class),
@@ -458,6 +465,7 @@ final class Kernel
     public static function registerRoutes(Router $router): void
     {
         $router->get('/', [HomeController::class, 'index']);
+        $router->post('/provider/release', [HomeController::class, 'releaseProvider']);
         $router->get('/login', [AuthController::class, 'showLogin'], public: true);
         $router->post('/login', [AuthController::class, 'login'], public: true);
         $router->post('/logout', [AuthController::class, 'logout']);

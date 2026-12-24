@@ -24,6 +24,10 @@ use Throwable;
  */
 final class Notifier
 {
+    private const MAIL_MAX_ATTEMPTS = 5;
+
+    private const MAIL_RETRY_GAP_S = 3600;
+
     public const ALERT_LABELS = [
         'circuit_open' => 'Dienst vorübergehend gesperrt (Circuit offen)',
         'blocked_403' => 'Möglicherweise gesperrt (HTTP 403)',
@@ -93,6 +97,9 @@ final class Notifier
                 $this->logger->warning('mail suppressed: daily limit reached', ['run' => $runId]);
                 continue;
             }
+            if ($this->mailDeliveryBlocked($runId)) {
+                continue;
+            }
             if ($this->sendRunSummary($runId)) {
                 $sentToday++;
                 $sent++;
@@ -129,8 +136,25 @@ final class Notifier
         if ($run === null || $run->isSetup()) {
             return false;
         }
+        if (($run->summary['mail_delivery'] ?? '') === 'failed') {
+            return false;
+        }
         $findings = $this->findings->mailPendingForRun($runId);
         if ($findings === []) {
+            return false;
+        }
+        $retryKey = 'mail.retry.' . $runId;
+        $priorAttempts = (int) ($this->meta->get($retryKey . '.attempts') ?? '0');
+        $lastAt = $this->meta->get($retryKey . '.last_at');
+        if ($priorAttempts > 0 && is_string($lastAt) && $lastAt !== '') {
+            $nextTry = Time::parse($lastAt)->modify('+' . self::MAIL_RETRY_GAP_S . ' seconds');
+            if ($this->clock->now() < $nextTry) {
+                return false;
+            }
+        }
+        if ($priorAttempts >= self::MAIL_MAX_ATTEMPTS) {
+            $this->abandonMailForRun($runId, 'Versand nach ' . self::MAIL_MAX_ATTEMPTS . ' Versuchen fehlgeschlagen');
+
             return false;
         }
         $route = $this->routes->find($run->routeId);
@@ -175,8 +199,7 @@ final class Notifier
         }
         $body = implode("\n", $lines) . "\n\n" . implode("\n\n", $blocks) . "\n\n-- \nOSM Route Monitor (automatisch erzeugt)\n";
 
-        $retryKey = 'mail.retry.' . $runId;
-        $attempts = (int) ($this->meta->get($retryKey . '.attempts') ?? '0') + 1;
+        $attempts = $priorAttempts + 1;
         try {
             $ok = $this->mailer->send(
                 self::oneLine($this->config->string('mail.to')),
@@ -189,8 +212,13 @@ final class Notifier
             $ok = false;
         }
         if (!$ok) {
+            $nowIso = Time::iso($this->clock->now());
             $this->meta->set($retryKey . '.attempts', (string) $attempts);
+            $this->meta->set($retryKey . '.last_at', $nowIso);
             $this->meta->set($retryKey . '.last_error', 'mail() lieferte false');
+            if ($attempts >= self::MAIL_MAX_ATTEMPTS) {
+                $this->abandonMailForRun($runId, 'Versand nach ' . self::MAIL_MAX_ATTEMPTS . ' Versuchen fehlgeschlagen');
+            }
 
             return false;
         }
@@ -260,6 +288,30 @@ final class Notifier
             }
         }
         $this->meta->set('mail.technical_queue', Row::encode($remaining));
+    }
+
+    private function mailDeliveryBlocked(int $runId): bool
+    {
+        $run = $this->runs->find($runId);
+
+        return $run !== null && ($run->summary['mail_delivery'] ?? '') === 'failed';
+    }
+
+    private function abandonMailForRun(int $runId, string $reason): void
+    {
+        $this->findings->clearMailPendingForRun($runId);
+        $run = $this->runs->find($runId);
+        if ($run === null) {
+            return;
+        }
+        $summary = $run->summary;
+        $summary['mail_delivery'] = 'failed';
+        $summary['mail_delivery_error'] = mb_substr($reason, 0, 500);
+        $this->runs->setSummary($runId, $summary);
+        $this->meta->delete('mail.retry.' . $runId . '.attempts');
+        $this->meta->delete('mail.retry.' . $runId . '.last_at');
+        $this->meta->delete('mail.retry.' . $runId . '.last_error');
+        $this->logger->error('mail abandoned for run', ['run' => $runId, 'reason' => $reason]);
     }
 
     private function recordSuppressed(int $runId): void

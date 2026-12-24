@@ -11,6 +11,9 @@ final class RunLimits
 
     public const LOCAL_STEP_ATTEMPTS = 3;
 
+    /** Automatic scheduled checks: at most once per week per route (SCOPE_RESET §4.3). */
+    public const MIN_AUTOMATIC_INTERVAL_DAYS = 7;
+
     /** Routing attempts per chunk (initial + one retry). */
     public const MAX_CHUNK_ATTEMPTS = 2;
 }

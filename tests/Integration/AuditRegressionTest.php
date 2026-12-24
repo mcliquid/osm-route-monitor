@@ -50,6 +50,58 @@ final class AuditRegressionTest extends TestCase
         self::assertSame($full, $h->runs->latestGeometry($routeId));
     }
 
+    /**
+     * AUDIT-002/003: compare publication is atomic — a failing INSERT on findings must not leave a completed run or schedule change.
+     */
+    public function testFailedFindingWriteRollsBackPublishedCheck(): void
+    {
+        $h = new JobHarness(fake: RouteHarness::fakeForLine(3000.0));
+        $routeId = RouteHarness::activeRoute($h);
+        $h->fake->addDetour(500.0, 1800.0, RouteHarness::detourNorth(500.0, 1800.0, 300.0));
+        $h->scheduler->enqueueManual($routeId, true);
+        $run = $h->runs->nextQueued();
+        self::assertNotNull($run);
+        $deadline = $h->clock->now()->modify('+600 seconds');
+        for ($i = 0; $i < 100; $i++) {
+            $run = $h->runs->find($run->id);
+            self::assertNotNull($run);
+            if ($run->status === 'running' && $run->phase() === 'compare') {
+                break;
+            }
+            if (in_array($run->status, ['completed', 'failed', 'cancelled'], true)) {
+                self::fail('Run finished before compare phase.');
+            }
+            $h->checks->step($run, new Budget($h->clock, $deadline));
+        }
+        $run = $h->runs->find($run->id);
+        self::assertNotNull($run);
+        self::assertSame('running', $run->status);
+        self::assertSame('compare', $run->phase());
+
+        $routeBefore = $h->routes->find($routeId);
+        $nextBefore = $routeBefore?->nextCheckAt;
+        $findingsBefore = $h->findingsRepo->countForRoute($routeId);
+
+        $h->db->execute(
+            'CREATE TRIGGER audit_block_findings BEFORE INSERT ON findings BEGIN SELECT RAISE(ABORT, \'block\'); END',
+        );
+        try {
+            $h->checks->step($run, new Budget($h->clock, $deadline));
+        } catch (\PDOException) {
+            // expected
+        } finally {
+            $h->db->execute('DROP TRIGGER IF EXISTS audit_block_findings');
+        }
+
+        $after = $h->runs->find($run->id);
+        self::assertNotNull($after);
+        self::assertSame('running', $after->status);
+        self::assertSame($findingsBefore, $h->findingsRepo->countForRoute($routeId));
+        $routeAfter = $h->routes->find($routeId);
+        self::assertSame($nextBefore, $routeAfter?->nextCheckAt);
+        self::assertNull($routeAfter?->lastOkAt);
+    }
+
     /** AUDIT-002 / schedule: completed check updates next_check_at (no skip after Block A). */
     public function testCompletedCheckUpdatesSchedule(): void
     {

@@ -33,7 +33,8 @@ use App\Support\Time;
  */
 final class RoutingStep
 {
-    public const ROUTING_FAILURE_RETRY_S = 900;
+    /** Minimum wait before retrying a „no route“ chunk (SCOPE_RESET §4.4: 1 hour). */
+    public const ROUTING_FAILURE_RETRY_S = 3600;
 
     public function __construct(
         private readonly ChunkRepository $chunks,

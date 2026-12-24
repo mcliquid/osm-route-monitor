@@ -69,6 +69,23 @@ final class NotifyTest extends TestCase
         self::assertSame(0, $h->mailer->count());
     }
 
+    /** T-NOTIFY-03b: after five attempts and one hour gap, mail delivery is marked failed in the UI. */
+    public function testMailAbandonedAfterFiveAttempts(): void
+    {
+        $h = new JobHarness(fake: RouteHarness::fakeForLine(3000.0));
+        $runId = $this->seedPendingFindings($h, [['mail' => true, 'severity' => 'major']]);
+        $h->notifier->queueForRun($runId);
+        $h->mailer->succeed = false;
+        $key = 'mail.retry.' . $runId;
+        $h->meta->set($key . '.attempts', '4');
+        $h->meta->set($key . '.last_at', Time::iso($h->clock->now()->modify('-2 hours')));
+
+        self::assertSame(0, $h->notifier->flush(5));
+        $run = $h->runs->find($runId);
+        self::assertSame('failed', $run?->summary['mail_delivery'] ?? null);
+        self::assertSame(0, (int) $h->db->fetchValue('SELECT mail_pending FROM findings WHERE last_seen_run_id = ?', [$runId]));
+    }
+
     /** T-NOTIFY-03 */
     public function testFailedMailIsRetried(): void
     {
@@ -79,6 +96,7 @@ final class NotifyTest extends TestCase
         self::assertSame(0, $h->notifier->flush(5));
         self::assertSame('1', $h->meta->get('mail.retry.' . $runId . '.attempts'));
 
+        $h->clock->advance('+2 hours');
         $h->mailer->succeed = true;
         self::assertSame(1, $h->notifier->flush(5));
         self::assertSame(0, (int) $h->db->fetchValue('SELECT mail_pending FROM findings WHERE last_seen_run_id = ?', [$runId]));

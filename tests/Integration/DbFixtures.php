@@ -36,12 +36,21 @@ final class DbFixtures
         $db->execute(
             "INSERT INTO reference_routes
                 (route_id, waypoints, status, geometry, length_m, chunks, way_segments, waypoint_snaps, gpx_divergence,
-                 engine_version, profile, created_at, confirmed_at)
-             VALUES (?, ?, ?, 'geom', 1000.0, '[]', '[]', '[]', '[]', 'BRouter-1.7', 'fastbike', '2027-01-15T12:00:00Z', ?)",
-            [$routeId, $waypointsJson, $status, $confirmedAt],
+                 engine_version, profile, created_at)
+             VALUES (?, ?, 'candidate', 'geom', 1000.0, '[]', '[]', '[]', '[]', 'BRouter-1.7', 'fastbike', '2027-01-15T12:00:00Z')",
+            [$routeId, $waypointsJson],
         );
+        $id = $db->lastInsertId();
+        if ($status === 'confirmed' && $confirmedAt !== null) {
+            $db->execute(
+                "UPDATE reference_routes SET status = 'confirmed', confirmed_at = ? WHERE id = ?",
+                [$confirmedAt, $id],
+            );
+        } elseif ($status !== 'candidate') {
+            $db->execute('UPDATE reference_routes SET status = ? WHERE id = ?', [$status, $id]);
+        }
 
-        return $db->lastInsertId();
+        return $id;
     }
 
     public static function insertRun(Database $db, int $routeId, string $waypointsJson, string $kind, string $trigger, string $status): int

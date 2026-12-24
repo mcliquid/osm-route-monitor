@@ -164,6 +164,16 @@ final class FindingRepository
         );
     }
 
+    public function clearMailPendingForRun(int $runId): void
+    {
+        $this->db->execute('UPDATE findings SET mail_pending = 0 WHERE last_seen_run_id = ? AND mail_pending = 1', [$runId]);
+    }
+
+    public function countForRoute(int $routeId): int
+    {
+        return (int) $this->db->fetchValue('SELECT COUNT(*) FROM findings WHERE route_id = ?', [$routeId]);
+    }
+
     /**
      * @return list<FindingRecord>
      */

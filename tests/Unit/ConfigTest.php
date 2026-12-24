@@ -68,7 +68,7 @@ final class ConfigTest extends TestCase
         return [
             'required key missing' => [['app' => ['base_url' => '']], "'app.base_url'"],
             'required key missing (secret)' => [['auth' => ['ip_hash_secret' => '']], "'auth.ip_hash_secret'"],
-            'cron token too short' => [['cron' => ['token' => 'abc123']], "'cron.token' muss aus mindestens 32 Hex-Zeichen"],
+            'cron token too short' => [['cron' => ['token' => 'abc123']], "'cron.token' muss aus genau 64 Hex-Zeichen"],
             'cron token not hex' => [['cron' => ['token' => str_repeat('z', 64)]], "'cron.token'"],
             'interval below range' => [['schedule' => ['interval_days_default' => 1]], "'schedule.interval_days_default' muss zwischen 2 und 60"],
             'interval above range' => [['schedule' => ['interval_days_default' => 61]], "'schedule.interval_days_default'"],

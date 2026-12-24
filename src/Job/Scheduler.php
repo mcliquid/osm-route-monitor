@@ -46,6 +46,10 @@ final class Scheduler
         if (!$this->inWindow($now)) {
             return 0;
         }
+        $circuit = $this->providerStates->get(NetPolicy::BROUTER)->circuitOpenUntil;
+        if ($circuit !== null && $circuit > $now) {
+            return 0;
+        }
         foreach ($this->routes->due(Time::iso($now)) as $route) {
             $reference = $this->references->current($route->id);
             if ($reference === null) {
@@ -140,7 +144,6 @@ final class Scheduler
         }
         $now = $this->clock->now();
         $finished = $run->finishedAt !== null ? Time::parse($run->finishedAt) : $now;
-        $interval = '+' . $route->checkIntervalDays . ' days';
         $retryHours = array_values(array_map('intval', $this->config->array('schedule.technical_retry_hours')));
 
         if ($run->status === 'failed') {
@@ -148,7 +151,7 @@ final class Scheduler
             if ($failures >= 1 && $failures <= count($retryHours)) {
                 $next = $now->modify('+' . $retryHours[$failures - 1] . ' hours');
             } else {
-                $next = $now->modify($interval);
+                $next = $now->modify('+' . self::scheduleIntervalDays($route) . ' days');
                 $this->notifier->queueTechnicalAlert('technical_failures', sprintf(
                     'Die Route „%s“ konnte %d-mal in Folge nicht geprüft werden (technische Fehler). Die nächste Prüfung folgt im normalen Intervall. Bitte Provider-Status und Log prüfen.',
                     Notifier::oneLine($route->name),
@@ -161,8 +164,17 @@ final class Scheduler
         }
 
         if ($run->status === 'completed') {
-            $this->routes->setSchedule($route->id, Time::iso($finished), Time::iso($finished->modify($interval)));
+            $this->routes->setSchedule(
+                $route->id,
+                Time::iso($finished),
+                Time::iso($finished->modify('+' . self::scheduleIntervalDays($route) . ' days')),
+            );
         }
+    }
+
+    public static function scheduleIntervalDays(\App\Repository\RouteRecord $route): int
+    {
+        return max($route->checkIntervalDays, RunLimits::MIN_AUTOMATIC_INTERVAL_DAYS);
     }
 
     public function firstCheckAfterConfirmation(int $intervalDays): DateTimeImmutable
