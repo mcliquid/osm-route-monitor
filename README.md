@@ -6,13 +6,17 @@ Das Tool hat **keinen Schreibzugriff auf OpenStreetMap** und führt **keine auto
 
 **Maßgeblich für Umfang und Roadmap:** [docs/SCOPE_RESET.md](docs/SCOPE_RESET.md). Weitere Dokumente: [AGENTS.md](AGENTS.md), [Spezifikation](docs/SPECIFICATION.md).
 
-> **Nicht für Dauerbetrieb freigegeben**, bis Hosting-Prüfung (Block 0) und die Blöcke B–D abgeschlossen sind. Keine regelmäßigen Anfragen an brouter.de vor der Fair-Use-Einordnung im Scope-Reset.
+> Vor regelmäßigen Anfragen an den öffentlichen BRouter Fair Use und eine moderate Cron-Frequenz einhalten (z. B. alle 5 Minuten, ein Lauf pro Aufruf).
 
-**Stand:** Scope-Reset **Block A** (Funktionsausbau, schlankere Konfiguration). Worker, Vergleichskern und Oberfläche folgen in B–D.
+**Stand:** Blöcke B–D umgesetzt (Worker, Vergleich, Oberfläche, Release-ZIP). Kurz-Installation für ALL-INKL: **[INSTALL.md](INSTALL.md)**. Paket lokal erzeugen: `php tools/build_release.php` → `release.zip`.
 
 ## Installation
 
-### Voraussetzungen
+### ALL-INKL (Produktion)
+
+Siehe **[INSTALL.md](INSTALL.md)** (FTP, `config/config.php`, KAS-Cron). Kein Composer auf dem Server nötig.
+
+### Entwicklung / Voraussetzungen
 
 - PHP 8.2 oder neuer (mindestens 8.1) mit den Erweiterungen `pdo_sqlite`, `curl`, `mbstring`, `xmlreader` und `zip`
 - Webserver mit HTTPS (Apache mit `mod_rewrite` empfohlen; auf ALL-INKL vorhanden)

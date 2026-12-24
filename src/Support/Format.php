@@ -23,6 +23,7 @@ final class Format
 
     private const RUN_STATUS = [
         'waiting' => 'Warteschlange',
+        'running' => 'läuft',
         'probing' => 'Datenstand',
         'routing' => 'Routing',
         'comparing' => 'Vergleich',
@@ -44,6 +45,8 @@ final class Format
         'clean' => 'ohne Abweichung',
         'deviations' => 'Abweichungen',
         'routing_failure' => 'Routing fehlgeschlagen',
+        'partial' => 'unvollständig (technisch)',
+        'technical' => 'technischer Fehler',
     ];
 
     private const FINDING_STATE = [

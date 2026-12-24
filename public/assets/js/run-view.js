@@ -80,8 +80,7 @@
     }
 
     function active(status) {
-        return status === 'queued' || status === 'probing' || status === 'routing'
-            || status === 'comparing' || status === 'attributing';
+        return status === 'waiting' || status === 'running';
     }
 
     function load() {

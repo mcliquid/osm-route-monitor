@@ -112,7 +112,11 @@ $id = $route->id;
             </thead>
             <tbody>
             <?php foreach ($runs as $run): ?>
-                <tr>
+                <?php
+                $failedRun = in_array($run->status, ['failed', 'cancelled'], true)
+                    || in_array($run->outcome, ['routing_failure', 'partial', 'technical'], true);
+                ?>
+                <tr class="<?= e($failedRun ? 'row-failed' : '') ?>">
                     <td><a href="/runs/<?= e($run->id) ?>"><?= e($fmt->dateTime($run->queuedAt)) ?></a></td>
                     <td><?= e($fmt->runTrigger($run->trigger)) ?></td>
                     <td><?= e($fmt->runStatus($run->status)) ?></td>
