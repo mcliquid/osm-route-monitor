@@ -70,6 +70,44 @@ final class JobTest extends TestCase
         self::assertSame('awaiting_confirmation', $h->routes->find($routeId)?->status);
     }
 
+    /** T-JOB-03b: backup waits while a setup run still needs routing (full 25 s slice for BRouter). */
+    public function testMaintenanceDefersWhileRoutingIsPending(): void
+    {
+        $h = new JobHarness(
+            configExtra: ['backup' => ['hour_local' => 0]],
+            fake: RouteHarness::fakeForLine(3000.0),
+        );
+        $routeId = RouteHarness::createDraft($h);
+        $h->setup->start($routeId, 'auto');
+
+        for ($i = 0; $i < 10; $i++) {
+            $run = $h->runs->nextInProgressExcept([]) ?? $h->runs->nextQueued();
+            if ($run === null) {
+                break;
+            }
+            if ($run->status === 'running' && $run->chunksDone < $run->chunksTotal) {
+                break;
+            }
+            $h->setup->step($run, new Budget($h->clock, $h->clock->now()->modify('+60 seconds')));
+        }
+
+        $backupDir = $h->tmp->path . DIRECTORY_SEPARATOR . 'backups';
+        $today = $h->clock->now()->setTimezone(new \DateTimeZone('Europe/Berlin'))->format('Y-m-d');
+        $backupPath = $backupDir . DIRECTORY_SEPARATOR . 'app-' . $today . '.sqlite';
+        self::assertFileDoesNotExist($backupPath);
+
+        $before = count($h->fake->requests());
+        $h->runner->runLocked(25);
+        self::assertGreaterThan($before, count($h->fake->requests()), 'routing must start within the cron budget');
+        self::assertFileDoesNotExist($backupPath, 'backup must not consume the slice while routing is pending');
+
+        $idle = new JobHarness(configExtra: ['backup' => ['hour_local' => 0]], fake: RouteHarness::fakeForLine(3000.0));
+        RouteHarness::createDraft($idle);
+        $idle->runner->runLocked(25);
+        $idleToday = $idle->clock->now()->setTimezone(new \DateTimeZone('Europe/Berlin'))->format('Y-m-d');
+        self::assertFileExists($idle->tmp->path . DIRECTORY_SEPARATOR . 'backups' . DIRECTORY_SEPARATOR . 'app-' . $idleToday . '.sqlite');
+    }
+
     /** T-JOB-04 */
     public function testCrashMidRequestLeavesChunkPendingWithRaisedAttempts(): void
     {

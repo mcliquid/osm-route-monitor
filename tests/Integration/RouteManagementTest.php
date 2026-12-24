@@ -319,6 +319,48 @@ final class RouteManagementTest extends TestCase
         self::assertStringContainsString('/download/routes/' . $id . '/reference.gpx', $app->request('GET', '/routes/' . $id)->body);
     }
 
+    /** T-ROUTE-06: run and route detail pages render without removed RunRecord fields. */
+    public function testRunAndRouteDetailPagesRender(): void
+    {
+        $app = $this->loggedInApp();
+        $id = $this->routeId($this->upload($app, overrides: ['name' => 'Detail-Test']));
+        $waypoints = '[]';
+
+        $app->db->execute(
+            "INSERT INTO runs (route_id, kind, trigger, waypoints, status, chunks_total, chunks_done, queued_at, started_at, summary)
+             VALUES (?, 'setup', 'setup', ?, 'running', 7, 0, '2027-01-15T10:00:00Z', '2027-01-15T10:01:00Z', ?)",
+            [$id, $waypoints, json_encode(['phase' => 'route', 'mode' => 'auto'], JSON_THROW_ON_ERROR)],
+        );
+        $setupRunId = (int) $app->db->lastInsertId();
+
+        $refId = DbFixtures::insertReference($app->db, $id, $waypoints, 'confirmed', '2027-01-10T00:00:00Z');
+        $completedSummary = json_encode(['length_m' => 312000.5, 'geometry' => Polyline::encode(GeoFactory::line(2000.0))], JSON_THROW_ON_ERROR);
+        $app->db->execute(
+            "INSERT INTO runs (route_id, reference_id, kind, trigger, waypoints, status, chunks_total, chunks_done,
+             engine_version, outcome, queued_at, finished_at, summary)
+             VALUES (?, ?, 'check', 'scheduled', ?, 'completed', 3, 3, 'BRouter-test', 'clean', '2027-01-12T00:00:00Z', '2027-01-12T01:00:00Z', ?)",
+            [$id, $refId, $waypoints, $completedSummary],
+        );
+        $checkRunId = (int) $app->db->fetchValue("SELECT id FROM runs WHERE route_id = ? AND kind = 'check' LIMIT 1", [$id]);
+
+        $routePage = $app->request('GET', '/routes/' . $id);
+        self::assertSame(200, $routePage->status);
+        self::assertStringContainsString('Läufe', $routePage->body);
+        self::assertStringNotContainsString('Datenstand', $routePage->body);
+        self::assertStringContainsString('/runs/' . $setupRunId, $routePage->body);
+
+        $setupPage = $app->request('GET', '/runs/' . $setupRunId);
+        self::assertSame(200, $setupPage->status);
+        self::assertStringContainsString('0/7', $setupPage->body);
+        self::assertStringContainsString('Länge', $setupPage->body);
+        self::assertStringNotContainsString('Datenstand', $setupPage->body);
+
+        $checkPage = $app->request('GET', '/runs/' . $checkRunId);
+        self::assertSame(200, $checkPage->status);
+        self::assertStringContainsString('312', $checkPage->body);
+        self::assertStringNotContainsString('Datenstand', $checkPage->body);
+    }
+
     public function testNewFormIsRenderedWithCsrfAndDefaults(): void
     {
         $app = $this->loggedInApp();

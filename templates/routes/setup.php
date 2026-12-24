@@ -110,7 +110,6 @@ $activeSetup = $setupRun !== null && $setupRun->isActive();
             <dt>Länge</dt><dd><?= e($fmt->km($candidate->lengthM)) ?></dd>
             <dt>Engine</dt><dd><?= e($candidate->engineVersion) ?></dd>
             <dt>Profil</dt><dd><?= e($candidate->profile) ?></dd>
-            <dt>Datenstand</dt><dd><?= e($fmt->dateTime($candidate->dataTimestamp)) ?></dd>
         </dl>
         <form method="post" action="/setup/confirm" class="form">
             <input type="hidden" name="_csrf" value="<?= e($csrfToken) ?>">

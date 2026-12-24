@@ -25,8 +25,7 @@ declare(strict_types=1);
         <dt>Gestartet</dt><dd><?= e($fmt->dateTime($run->startedAt)) ?></dd>
         <dt>Beendet</dt><dd><?= e($fmt->dateTime($run->finishedAt)) ?></dd>
         <dt>Chunks</dt><dd><?= e($run->chunksDone) ?>/<?= e($run->chunksTotal) ?></dd>
-        <dt>Länge</dt><dd><?= e($run->lengthM === null ? '–' : $fmt->km($run->lengthM)) ?></dd>
-        <dt>Datenstand</dt><dd><?= e($fmt->dateTime($run->dataTimestamp)) ?></dd>
+        <dt>Länge</dt><dd><?= e($run->lengthM() === null ? '–' : $fmt->km($run->lengthM())) ?></dd>
         <dt>Engine</dt><dd><?= e($run->engineVersion ?? '–') ?></dd>
         <?php if ($run->errorMessage !== null && $run->errorMessage !== ''): ?>
             <dt>Hinweis</dt><dd><?= e($run->errorMessage) ?></dd>

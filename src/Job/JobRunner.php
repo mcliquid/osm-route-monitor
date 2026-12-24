@@ -63,7 +63,7 @@ final class JobRunner
         $steps = 0;
         $excluded = [];
 
-        if ($budget->leftS() > 10.0) {
+        if ($budget->leftS() > 10.0 && !$this->deferMaintenanceForRouting()) {
             $this->maintenance->run($budget);
         }
         $this->scheduler->enqueueDue();
@@ -94,6 +94,17 @@ final class JobRunner
         $this->http->setDeadline(null);
 
         return ['steps' => $steps, 'mails' => $mails];
+    }
+
+    private function deferMaintenanceForRouting(): bool
+    {
+        $run = $this->runs->nextInProgressExcept([]);
+        if ($run !== null && $run->routingPending()) {
+            return true;
+        }
+        $queued = $this->runs->nextQueued();
+
+        return $queued !== null && $queued->routingPending();
     }
 
     /** @param array<int,true> $excluded */

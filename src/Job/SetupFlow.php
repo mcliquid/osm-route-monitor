@@ -184,6 +184,13 @@ final class SetupFlow
         $plan = $this->waypointSets->planForRun($run->id);
 
         $result = $this->routing->step($run, $plan, $route->profile, $budget);
+        if ($result === StepResult::STOP) {
+            $summary = $run->summary;
+            $summary['waiting_for_budget'] = true;
+            $this->runs->setSummary($run->id, $summary);
+
+            return StepResult::STOP;
+        }
         if ($result !== null) {
             return $result;
         }

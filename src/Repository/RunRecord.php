@@ -108,4 +108,25 @@ final class RunRecord
 
         return is_string($value) && $value !== '' ? $value : null;
     }
+
+    /** Routed length from stored run summary (null until routing has finished assembling). */
+    public function lengthM(): ?float
+    {
+        $value = $this->summary['length_m'] ?? null;
+
+        return is_int($value) || is_float($value) ? (float) $value : null;
+    }
+
+    /** True while this run still needs BRouter chunk requests (compare phase excluded). */
+    public function routingPending(): bool
+    {
+        if (!in_array($this->status, self::ACTIVE_STATES, true)) {
+            return false;
+        }
+        if ($this->phase() === 'compare') {
+            return false;
+        }
+
+        return $this->status === 'waiting' || $this->chunksDone < $this->chunksTotal;
+    }
 }

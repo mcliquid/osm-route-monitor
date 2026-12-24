@@ -105,7 +105,6 @@ $id = $route->id;
                 <th>Trigger</th>
                 <th>Status</th>
                 <th>Ergebnis</th>
-                <th>Datenstand</th>
                 <th>Engine</th>
                 <th>Anfragen</th>
             </tr>
@@ -121,7 +120,6 @@ $id = $route->id;
                     <td><?= e($fmt->runTrigger($run->trigger)) ?></td>
                     <td><?= e($fmt->runStatus($run->status)) ?></td>
                     <td><?= e($fmt->runOutcome($run->outcome)) ?></td>
-                    <td><?= e($fmt->dateTime($run->dataTimestamp)) ?></td>
                     <td><?= e($run->engineVersion ?? '–') ?></td>
                     <td><?= e($requestCounts[$run->id] ?? 0) ?></td>
                 </tr>
