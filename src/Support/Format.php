@@ -22,14 +22,14 @@ final class Format
     ];
 
     private const RUN_STATUS = [
-        'queued' => 'Warteschlange',
+        'waiting' => 'Warteschlange',
         'probing' => 'Datenstand',
         'routing' => 'Routing',
         'comparing' => 'Vergleich',
         'attributing' => 'Ursachen',
         'completed' => 'Abgeschlossen',
         'skipped_unchanged' => 'Übersprungen',
-        'failed_technical' => 'Technischer Fehler',
+        'failed' => 'Technischer Fehler',
         'cancelled' => 'Abgebrochen',
     ];
 

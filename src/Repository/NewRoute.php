@@ -14,6 +14,7 @@ final class NewRoute
         public readonly string $description,
         public readonly string $profile,
         public readonly int $checkIntervalDays,
+        public readonly string $gpxOriginal,
         public readonly string $gpxSha256,
         public readonly string $gpxOriginalName,
         public readonly string $gpxGeometry,

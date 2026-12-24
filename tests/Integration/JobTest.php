@@ -4,15 +4,11 @@ declare(strict_types=1);
 
 namespace App\Tests\Integration;
 
-use App\Db\Database;
-use App\Db\Migrator;
 use App\Geo\Track;
-use App\Job\Lease;
-use App\Repository\LockRepository;
-use App\Routing\ErrorClass;
+use App\Job\Budget;
+use App\Ops\WorkerLock;
 use App\Routing\FakeRoutingProvider;
 use App\Support\FrozenClock;
-use App\Support\SeededRandom;
 use App\Support\Time;
 use App\Tests\Support\GeoFactory;
 use App\Tests\Support\JobHarness;
@@ -23,46 +19,32 @@ use PHPUnit\Framework\TestCase;
 final class JobTest extends TestCase
 {
     /** T-JOB-01 */
-    public function testOnlyOneSliceAcquiresTheWorkerLease(): void
+    public function testOnlyOneSliceAcquiresTheWorkerLock(): void
     {
         $tmp = new TempDir();
-        $path = $tmp->path . '/lease.sqlite';
-        $clock = new FrozenClock('2027-01-15T12:00:00Z');
-        $db1 = Database::open($path);
-        (new Migrator($db1, dirname(__DIR__, 2) . '/migrations', $clock))->migrate();
-        $db2 = Database::open($path);
+        $path = $tmp->path . '/worker.lock';
+        $lock1 = new WorkerLock($path);
+        $lock2 = new WorkerLock($path);
 
-        $lease1 = new Lease(new LockRepository($db1), $clock, new SeededRandom(1), 90);
-        $lease2 = new Lease(new LockRepository($db2), $clock, new SeededRandom(2), 90);
-
-        self::assertTrue($lease1->acquire());
-        self::assertFalse($lease2->acquire(), 'second connection must not steal a live lease');
-        $lease1->release();
-        self::assertTrue($lease2->acquire());
-        $lease2->release();
-        unset($lease1, $lease2, $db1, $db2);
+        self::assertTrue($lock1->tryAcquire());
+        self::assertFalse($lock2->tryAcquire(), 'second caller must not enter while the lock is held');
+        $lock1->release();
+        self::assertTrue($lock2->tryAcquire());
+        $lock2->release();
         $tmp->remove();
     }
 
     /** T-JOB-02 */
-    public function testExpiredLeaseCanBeTakenOver(): void
+    public function testReleasedWorkerLockCanBeTakenAgain(): void
     {
         $tmp = new TempDir();
-        $path = $tmp->path . '/lease2.sqlite';
-        $clock = new FrozenClock('2027-01-15T12:00:00Z');
-        $db1 = Database::open($path);
-        (new Migrator($db1, dirname(__DIR__, 2) . '/migrations', $clock))->migrate();
-        $db2 = Database::open($path);
+        $path = $tmp->path . '/worker2.lock';
+        $lock = new WorkerLock($path);
 
-        $lease1 = new Lease(new LockRepository($db1), $clock, new SeededRandom(1), 30);
-        $lease2 = new Lease(new LockRepository($db2), $clock, new SeededRandom(2), 30);
-
-        self::assertTrue($lease1->acquire());
-        $clock->advance('+31 seconds');
-        self::assertTrue($lease2->acquire(), 'expired lease is taken over');
-        self::assertFalse($lease1->renew(), 'former owner lost the lease');
-        $lease2->release();
-        unset($lease1, $lease2, $db1, $db2);
+        self::assertTrue($lock->tryAcquire());
+        $lock->release();
+        self::assertTrue($lock->tryAcquire());
+        $lock->release();
         $tmp->remove();
     }
 
@@ -78,10 +60,10 @@ final class JobTest extends TestCase
         $h->setup->start($routeId, 'auto');
 
         $before = count($h->fake->requests());
-        $h->runner->runLocked(20);
+        $h->runner->runLocked(25);
         $after = count($h->fake->requests());
 
-        self::assertLessThanOrEqual(2, $after - $before, 'max 2 timed requests in a 20 s slice');
+        self::assertLessThanOrEqual(1, $after - $before, 'SCOPE 4.2: one BRouter request per 25 s slice with 23 s reserve');
         self::assertGreaterThan(0, $after - $before);
 
         $h->drain(budgetS: 300, maxSlices: 500);
@@ -95,30 +77,28 @@ final class JobTest extends TestCase
         $routeId = RouteHarness::createDraft($h);
         $h->setup->start($routeId, 'auto');
 
-        // Advance into routing with at least one pending chunk.
         for ($i = 0; $i < 20; $i++) {
             $run = $h->runs->nextInProgressExcept([]) ?? $h->runs->nextQueued();
             if ($run === null) {
                 break;
             }
-            if ($run->status === 'routing') {
+            if ($run->status === 'running') {
                 break;
             }
-            $h->setup->step($run, new \App\Job\Budget($h->clock, $h->clock->now()->modify('+60 seconds')));
+            $h->setup->step($run, new Budget($h->clock, $h->clock->now()->modify('+60 seconds')));
         }
 
         $run = $h->runs->find($h->runs->latestSetup($routeId)?->id ?? 0);
         self::assertNotNull($run);
-        self::assertSame('routing', $run->status);
+        self::assertSame('running', $run->status);
 
         $chunk = $h->chunks->nextRoutable($run->id, Time::iso($h->clock->now()));
         self::assertNotNull($chunk);
         $h->chunks->beginAttempt($chunk->id);
         $fresh = $h->chunks->forRun($run->id)[0];
         self::assertSame(1, $fresh->attempts);
-        self::assertSame('pending', $fresh->status);
+        self::assertSame('open', $fresh->status);
 
-        // Next slice continues the same chunk (attempts already counted).
         $h->drain(budgetS: 300, maxSlices: 200);
         self::assertSame('awaiting_confirmation', $h->routes->find($routeId)?->status);
     }
@@ -136,24 +116,23 @@ final class JobTest extends TestCase
         self::assertNotNull($run);
 
         $deadline = $h->clock->now()->modify('+120 seconds');
-        $h->checks->step($run, new \App\Job\Budget($h->clock, $deadline)); // queued → probing
+        $h->checks->step($run, new Budget($h->clock, $deadline));
         $run = $h->runs->find($run->id);
         self::assertNotNull($run);
-        $h->checks->step($run, new \App\Job\Budget($h->clock, $deadline)); // probing → routing
-        $run = $h->runs->find($run->id);
-        self::assertNotNull($run);
+        self::assertSame('running', $run->status);
 
         $chunksBefore = count($h->chunks->forRun($run->id));
         self::assertGreaterThan(0, $chunksBefore);
 
-        // Re-enter probing path must not recreate chunks: status is already routing.
-        $again = $h->checks->step($run, new \App\Job\Budget($h->clock, $deadline));
+        $again = $h->checks->step($run, new Budget($h->clock, $deadline));
         self::assertNotNull($again);
         self::assertSame($chunksBefore, count($h->chunks->forRun($run->id)));
 
         $h->drain(budgetS: 300, maxSlices: 200);
-        $events = $h->db->fetchAll('SELECT id FROM finding_events WHERE run_id = ?', [$run->id]);
-        $ids = array_column($events, 'id');
-        self::assertSame($ids, array_values(array_unique($ids)));
+        $pending = (int) $h->db->fetchValue(
+            'SELECT COUNT(*) FROM findings WHERE last_seen_run_id = ? AND mail_pending = 1',
+            [$run->id],
+        );
+        self::assertLessThanOrEqual(1, $pending, 'at most one mail_pending finding per finished check run');
     }
 }

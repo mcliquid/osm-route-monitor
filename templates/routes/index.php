@@ -83,7 +83,7 @@ if ($lastCron !== null && $lastCron !== '') {
                     <td><?= e($fmt->km($route->gpxLengthM)) ?></td>
                     <td><?= e($fmt->yesNo($route->isLoop)) ?></td>
                     <td>
-                        <?= e($fmt->dateTime($route->lastCheckAt)) ?>
+                        <?= e($fmt->dateTime($route->lastOkAt)) ?>
                         <?php if ($last !== null): ?>
                             <span class="muted">(<?= e($fmt->runStatus($last->status)) ?><?php if ($last->outcome !== null): ?>, <?= e($fmt->runOutcome($last->outcome)) ?><?php endif; ?>)</span>
                         <?php endif; ?>

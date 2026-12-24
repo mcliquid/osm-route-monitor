@@ -12,6 +12,7 @@ use App\Net\NetPolicy;
 use App\Net\PoliteHttp;
 use App\Net\UsageLimiter;
 use App\Repository\ApiUsageRepository;
+use App\Repository\MetaRepository;
 use App\Repository\ProviderStateRepository;
 use App\Routing\BRouterProvider;
 use App\Support\FrozenClock;
@@ -51,7 +52,8 @@ final class NetHarness
         $this->sleeper = new FakeSleeper($this->clock);
         $this->alerts = new RecordingAlertSink();
         $this->policy = NetPolicy::fromConfig($config);
-        $this->state = new ProviderStateRepository($this->db);
+        $meta = new MetaRepository($this->db);
+        $this->state = new ProviderStateRepository($this->db, $meta);
         $this->usage = new ApiUsageRepository($this->db);
         $logger = Logger::null($this->clock);
         $this->limiter = new UsageLimiter($this->usage, $this->clock, $this->policy->dailyLimits);

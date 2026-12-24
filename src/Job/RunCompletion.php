@@ -35,7 +35,7 @@ final class RunCompletion
         $nowIso = Time::iso($this->clock->now());
         $this->db->transaction(function () use ($run, $engineChanged, $partial, $coverageComplete, $nowIso): void {
             $fresh = $this->runs->find($run->id);
-            if ($fresh === null || !in_array($fresh->status, ['comparing', 'attributing'], true)) {
+            if ($fresh === null || $fresh->status !== 'running' || !$fresh->flag('compared')) {
                 return;
             }
             $summary = $fresh->summary;
@@ -55,27 +55,6 @@ final class RunCompletion
         $this->logger->info('check completed', ['run' => $run->id]);
     }
 
-    public function completeSkipped(RunRecord $run): void
-    {
-        if ($run->isSetup()) {
-            return;
-        }
-        $nowIso = Time::iso($this->clock->now());
-        $this->db->transaction(function () use ($run, $nowIso): void {
-            $fresh = $this->runs->find($run->id);
-            if ($fresh === null || $fresh->status !== 'probing') {
-                return;
-            }
-            $this->runs->finish($run->id, 'skipped_unchanged', $nowIso);
-            $finished = $this->runs->find($run->id);
-            if ($finished === null) {
-                return;
-            }
-            $this->scheduler->afterRun($finished);
-        });
-        $this->logger->info('check skipped', ['run' => $run->id]);
-    }
-
     public function finishTechnical(RunRecord $run, string $message): void
     {
         if ($run->isSetup()) {
@@ -84,10 +63,10 @@ final class RunCompletion
         $nowIso = Time::iso($this->clock->now());
         $this->db->transaction(function () use ($run, $message, $nowIso): void {
             $fresh = $this->runs->find($run->id);
-            if ($fresh === null || !in_array($fresh->status, ['queued', 'probing', 'routing', 'comparing', 'attributing'], true)) {
+            if ($fresh === null || !in_array($fresh->status, ['waiting', 'running'], true)) {
                 return;
             }
-            $this->runs->finish($run->id, 'failed_technical', $nowIso, 'TECHNICAL', $message);
+            $this->runs->finish($run->id, 'failed', $nowIso, 'TECHNICAL', $message);
             $finished = $this->runs->find($run->id);
             if ($finished !== null) {
                 $this->scheduler->afterRun($finished);

@@ -79,27 +79,30 @@ final class OpsTest extends TestCase
         self::assertNotNull($ref);
         $oldIso = Time::iso($h->clock->now()->modify('-100 days'));
 
-        $runId = $h->runs->insert($routeId, $ref->id, $ref->waypointSetId, 'manual', $oldIso);
+        $runId = $h->runs->insert($routeId, $ref->id, 'check', 'manual', $ref->waypointsJson, $oldIso);
+        $geom = RouteHarness::encodedLine(100.0);
+        $summary = json_encode(['geometry' => $geom, 'partial' => false, 'coverage_complete' => true], JSON_THROW_ON_ERROR);
         $h->db->execute(
-            "UPDATE check_runs SET status = 'completed', finished_at = ?, geometry = ?, length_m = 100 WHERE id = ?",
-            [$oldIso, RouteHarness::encodedLine(100.0), $runId],
+            "UPDATE runs SET status = 'completed', finished_at = ?, summary = ? WHERE id = ?",
+            [$oldIso, $summary, $runId],
         );
 
-        $keepRun = $h->runs->insert($routeId, $ref->id, $ref->waypointSetId, 'manual', $oldIso);
+        $keepRun = $h->runs->insert($routeId, $ref->id, 'check', 'manual', $ref->waypointsJson, $oldIso);
         $h->db->execute(
-            "UPDATE check_runs SET status = 'completed', finished_at = ?, geometry = ?, length_m = 100 WHERE id = ?",
-            [$oldIso, RouteHarness::encodedLine(100.0), $keepRun],
+            "UPDATE runs SET status = 'completed', finished_at = ?, summary = ? WHERE id = ?",
+            [$oldIso, $summary, $keepRun],
         );
         $h->db->execute(
-            "INSERT INTO findings (route_id, reference_id, kind, state, severity, title, ref_from_m, ref_to_m, first_run_id, last_seen_run_id, latest_deviation_id, fingerprint, created_at, updated_at)
-             VALUES (?, ?, 'detour', 'open', 'major', 'x', 0, 1, ?, ?, NULL, 'fp', ?, ?)",
+            "INSERT INTO findings (route_id, reference_id, kind, state, severity, title, ref_from_m, ref_to_m,
+                ref_geometry, cur_geometry, fingerprint, first_run_id, last_seen_run_id, created_at, updated_at)
+             VALUES (?, ?, 'detour', 'open', 'major', 'x', 0, 1, '', '', 'fp', ?, ?, ?, ?)",
             [$routeId, $ref->id, $keepRun, $keepRun, $oldIso, $oldIso],
         );
 
         $purged = $h->runs->purgeGeometries(Time::iso($h->clock->now()->modify('-90 days')));
         self::assertGreaterThanOrEqual(1, $purged);
-        self::assertNull($h->db->fetchValue('SELECT geometry FROM check_runs WHERE id = ?', [$runId]));
-        self::assertNotNull($h->db->fetchValue('SELECT geometry FROM check_runs WHERE id = ?', [$keepRun]));
+        self::assertNull($h->db->fetchValue("SELECT json_extract(summary, '$.geometry') FROM runs WHERE id = ?", [$runId]));
+        self::assertNotNull($h->db->fetchValue("SELECT json_extract(summary, '$.geometry') FROM runs WHERE id = ?", [$keepRun]));
     }
 
     /** T-OPS-05 */

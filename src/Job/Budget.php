@@ -12,8 +12,8 @@ use DateTimeImmutable;
  */
 final class Budget
 {
-    /** A BRouter or Overpass request is only started with at least this much budget left. */
-    public const MIN_FOR_REQUEST_S = 12.0;
+    /** Max expected BRouter duration plus reserve (SCOPE_RESET section 4.2: 18 s + 5 s). */
+    public const MIN_FOR_REQUEST_S = 23.0;
 
     public function __construct(private readonly Clock $clock, public readonly DateTimeImmutable $deadline)
     {

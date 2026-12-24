@@ -40,9 +40,9 @@ final class SetupController
         }
         $candidate = $this->references->latestCandidate($route->id);
         $setupRun = $this->runs->latestSetup($route->id);
-        $set = $candidate !== null
-            ? $this->waypointSets->find($candidate->waypointSetId)
-            : ($setupRun !== null ? $this->waypointSets->find($setupRun->waypointSetId) : null);
+        $set = $setupRun !== null
+            ? $this->waypointSets->findForRun($setupRun->id)
+            : ($candidate !== null ? new \App\Repository\WaypointSetRecord(0, $candidate->plan()) : null);
 
         return Response::html($this->view->render('routes/setup', [
             'title' => 'Einrichtung: ' . $route->name,
@@ -67,7 +67,7 @@ final class SetupController
         $id = (int) ($params['id'] ?? 0);
         $mode = $request->postString('mode') ?? 'auto';
         try {
-            $this->setup->start($id, $mode === 'rebase' ? 'rebase' : 'auto');
+            $this->setup->start($id, 'auto');
             $this->jobs->runLocked(15);
             $this->flash->add('info', 'Die Einrichtung wurde gestartet.');
         } catch (ValidationException $e) {

@@ -31,7 +31,7 @@ $id = $route->id;
         <dt>Rundkurs</dt><dd><?= e($fmt->yesNo($route->isLoop)) ?></dd>
         <dt>Profil</dt><dd><?= e($route->profile) ?></dd>
         <dt>Prüfintervall</dt><dd><?= e($route->checkIntervalDays) ?> Tage</dd>
-        <dt>Letzte Prüfung</dt><dd><?= e($fmt->dateTime($route->lastCheckAt)) ?></dd>
+        <dt>Letzte Prüfung</dt><dd><?= e($fmt->dateTime($route->lastOkAt)) ?></dd>
         <dt>Nächster Termin</dt><dd><?= e($fmt->dateTime($route->nextCheckAt)) ?></dd>
         <dt>Offene Meldungen</dt>
         <dd>
@@ -67,10 +67,6 @@ $id = $route->id;
             <form method="post" action="/routes/<?= e($id) ?>/pause" class="inline-form">
                 <input type="hidden" name="_csrf" value="<?= e($csrfToken) ?>">
                 <button type="submit">Pausieren</button>
-            </form>
-            <form method="post" action="/routes/<?= e($id) ?>/rebase" class="inline-form">
-                <input type="hidden" name="_csrf" value="<?= e($csrfToken) ?>">
-                <button type="submit">Neue Referenz erstellen</button>
             </form>
         <?php elseif ($route->status === 'paused'): ?>
             <form method="post" action="/routes/<?= e($id) ?>/resume" class="inline-form">

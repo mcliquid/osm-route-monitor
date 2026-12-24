@@ -6,5 +6,6 @@
 .phpunit.result.cache
 /.phpunit.cache
 /tools/smoke_test.public.php
+/tools/audit-offline-probes/
 *.sqlite
 *.sqlite-journal

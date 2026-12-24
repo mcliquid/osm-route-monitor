@@ -8,28 +8,23 @@ use App\Db\Database;
 use PDO;
 use Throwable;
 
-/**
- * Bookkeeping of daily maintenance tasks (table maintenance) and the SQLite operations behind backups.
- */
+/** Bookkeeping of daily maintenance tasks (meta keys maintenance.*) and backup helpers. */
 final class MaintenanceRepository
 {
-    public function __construct(private readonly Database $db)
-    {
+    public function __construct(
+        private readonly Database $db,
+        private readonly MetaRepository $meta,
+    ) {
     }
 
     public function lastRun(string $task): ?string
     {
-        $value = $this->db->fetchValue('SELECT last_run_at FROM maintenance WHERE task = ?', [$task]);
-
-        return is_string($value) ? $value : null;
+        return $this->meta->get('maintenance.' . $task);
     }
 
     public function mark(string $task, string $atIso): void
     {
-        $this->db->execute(
-            'INSERT INTO maintenance (task, last_run_at) VALUES (?, ?) ON CONFLICT(task) DO UPDATE SET last_run_at = excluded.last_run_at',
-            [$task, $atIso],
-        );
+        $this->meta->set('maintenance.' . $task, $atIso);
     }
 
     /** Consistent copy of the whole database (the target must not exist). */

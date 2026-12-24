@@ -8,34 +8,39 @@ use App\Db\Database;
 use App\Planning\WaypointPlan;
 
 /**
- * Versioned, immutable waypoint sets (there is no update method on purpose).
+ * Waypoints are stored on the run row (JSON). This helper keeps the old call sites readable.
  */
 final class WaypointSetRepository
 {
-    public const SOURCES = ['auto', 'refined', 'manual'];
-
     public function __construct(private readonly Database $db)
     {
     }
 
-    public function insert(int $routeId, string $source, WaypointPlan $plan, string $nowIso): int
+    public function planForRun(int $runId): WaypointPlan
     {
-        if (!in_array($source, self::SOURCES, true)) {
-            throw new \InvalidArgumentException('Unknown waypoint set source: ' . $source);
+        $json = $this->db->fetchValue('SELECT waypoints FROM runs WHERE id = ?', [$runId]);
+        if (!is_string($json) || $json === '') {
+            throw new \RuntimeException('Run has no waypoints: ' . $runId);
         }
-        $version = (int) $this->db->fetchValue('SELECT COALESCE(MAX(version), 0) + 1 FROM waypoint_sets WHERE route_id = ?', [$routeId]);
-        $this->db->execute(
-            'INSERT INTO waypoint_sets (route_id, version, source, waypoints, created_at) VALUES (?, ?, ?, ?, ?)',
-            [$routeId, $version, $source, $plan->toJson(), $nowIso],
-        );
 
-        return $this->db->lastInsertId();
+        return WaypointPlan::fromJson($json);
     }
 
-    public function find(int $id): ?WaypointSetRecord
+    public function findForRun(int $runId): WaypointSetRecord
     {
-        $row = $this->db->fetchOne('SELECT * FROM waypoint_sets WHERE id = ?', [$id]);
+        return new WaypointSetRecord($runId, $this->planForRun($runId));
+    }
 
-        return $row === null ? null : WaypointSetRecord::fromRow($row);
+    /** @deprecated use findForRun */
+    public function find(int $runId): ?WaypointSetRecord
+    {
+        $row = $this->db->fetchOne('SELECT id FROM runs WHERE id = ?', [$runId]);
+
+        return $row === null ? null : $this->findForRun($runId);
+    }
+
+    public function writeRunWaypoints(int $runId, WaypointPlan $plan): void
+    {
+        $this->db->execute('UPDATE runs SET waypoints = ? WHERE id = ?', [$plan->toJson(), $runId]);
     }
 }

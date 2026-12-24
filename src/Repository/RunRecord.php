@@ -5,35 +5,32 @@ declare(strict_types=1);
 namespace App\Repository;
 
 /**
- * One row of check_runs (checks and setup runs).
+ * One row of runs (checks and setup runs).
  */
 final class RunRecord
 {
-    public const ACTIVE_STATES = ['queued', 'probing', 'routing', 'comparing', 'attributing'];
+    public const ACTIVE_STATES = ['waiting', 'running'];
 
     /** @param array<array-key,mixed> $summary */
     public function __construct(
         public readonly int $id,
         public readonly int $routeId,
         public readonly ?int $referenceId,
-        public readonly int $waypointSetId,
+        public readonly string $kind,
         public readonly string $trigger,
+        public readonly string $waypointsJson,
+        public readonly int $pass,
         public readonly string $status,
         public readonly ?string $outcome,
-        public readonly string $queuedAt,
-        public readonly ?string $startedAt,
-        public readonly ?string $finishedAt,
-        public readonly ?string $dataTimestamp,
-        public readonly ?string $dataFingerprint,
+        public readonly int $localAttempts,
         public readonly ?string $engineVersion,
         public readonly ?string $profileHash,
         public readonly int $chunksTotal,
         public readonly int $chunksDone,
-        public readonly ?string $geometry,
-        public readonly ?float $lengthM,
-        public readonly ?string $waypointSnaps,
-        public readonly ?string $errorClass,
         public readonly ?string $errorMessage,
+        public readonly string $queuedAt,
+        public readonly ?string $startedAt,
+        public readonly ?string $finishedAt,
         public readonly array $summary,
     ) {
     }
@@ -45,31 +42,28 @@ final class RunRecord
             Row::int($row, 'id'),
             Row::int($row, 'route_id'),
             Row::nullableInt($row, 'reference_id'),
-            Row::int($row, 'waypoint_set_id'),
+            Row::string($row, 'kind'),
             Row::string($row, 'trigger'),
+            Row::string($row, 'waypoints'),
+            Row::int($row, 'pass'),
             Row::string($row, 'status'),
             Row::nullableString($row, 'outcome'),
-            Row::string($row, 'queued_at'),
-            Row::nullableString($row, 'started_at'),
-            Row::nullableString($row, 'finished_at'),
-            Row::nullableString($row, 'data_timestamp'),
-            Row::nullableString($row, 'data_fingerprint'),
+            Row::int($row, 'local_attempts'),
             Row::nullableString($row, 'engine_version'),
             Row::nullableString($row, 'profile_hash'),
             Row::int($row, 'chunks_total'),
             Row::int($row, 'chunks_done'),
-            Row::nullableString($row, 'geometry'),
-            Row::nullableFloat($row, 'length_m'),
-            Row::nullableString($row, 'waypoint_snaps'),
-            Row::nullableString($row, 'error_class'),
             Row::nullableString($row, 'error_message'),
+            Row::string($row, 'queued_at'),
+            Row::nullableString($row, 'started_at'),
+            Row::nullableString($row, 'finished_at'),
             Row::json($row, 'summary'),
         );
     }
 
     public function isSetup(): bool
     {
-        return $this->trigger === 'setup';
+        return $this->kind === 'setup' || $this->trigger === 'setup';
     }
 
     public function isActive(): bool
@@ -79,7 +73,14 @@ final class RunRecord
 
     public function isManual(): bool
     {
-        return $this->trigger === 'manual' || $this->trigger === 'recheck';
+        return $this->trigger === 'manual';
+    }
+
+    public function phase(): string
+    {
+        $phase = $this->summary['phase'] ?? 'route';
+
+        return is_string($phase) ? $phase : 'route';
     }
 
     public function flag(string $key): bool
@@ -99,5 +100,12 @@ final class RunRecord
         $value = $this->summary[$key] ?? null;
 
         return is_string($value) ? $value : null;
+    }
+
+    public function geometry(): ?string
+    {
+        $value = $this->summary['geometry'] ?? null;
+
+        return is_string($value) && $value !== '' ? $value : null;
     }
 }

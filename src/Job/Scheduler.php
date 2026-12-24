@@ -9,7 +9,6 @@ use App\Db\Database;
 use App\Net\NetPolicy;
 use App\Net\UsageLimiter;
 use App\Notify\Notifier;
-use App\Repository\ManualCheckRepository;
 use App\Repository\ProviderStateRepository;
 use App\Repository\ReferenceRepository;
 use App\Repository\RouteRepository;
@@ -24,9 +23,6 @@ use App\Support\Time;
 use DateTimeImmutable;
 use DateTimeZone;
 
-/**
- * Scheduling of check runs (SPECIFICATION section 8.1, 8.2).
- */
 final class Scheduler
 {
     public function __construct(
@@ -37,7 +33,6 @@ final class Scheduler
         private readonly RouteRepository $routes,
         private readonly ReferenceRepository $references,
         private readonly RunRepository $runs,
-        private readonly ManualCheckRepository $manualChecks,
         private readonly ProviderStateRepository $providerStates,
         private readonly UsageLimiter $usage,
         private readonly Notifier $notifier,
@@ -45,7 +40,6 @@ final class Scheduler
     ) {
     }
 
-    /** Queues at most one due scheduled run, only inside cron.scheduled_window. @return int runs queued (0 or 1) */
     public function enqueueDue(): int
     {
         $now = $this->clock->now();
@@ -58,7 +52,14 @@ final class Scheduler
                 continue;
             }
             try {
-                $runId = $this->runs->insert($route->id, $reference->id, $reference->waypointSetId, 'scheduled', Time::iso($now));
+                $runId = $this->runs->insert(
+                    $route->id,
+                    $reference->id,
+                    'check',
+                    'scheduled',
+                    $reference->waypointsJson,
+                    Time::iso($now),
+                );
                 $this->logger->info('scheduled run queued', ['route' => $route->id, 'run' => $runId]);
 
                 return 1;
@@ -70,7 +71,6 @@ final class Scheduler
         return 0;
     }
 
-    /** Manual check ("Jetzt prüfen", trigger manual) or "Erneut prüfen" of a finding (trigger recheck). */
     public function enqueueManual(int $routeId, bool $force, string $trigger = 'manual'): EnqueueResult
     {
         return $this->db->transaction(function () use ($routeId, $force, $trigger): EnqueueResult {
@@ -88,17 +88,17 @@ final class Scheduler
                 return EnqueueResult::rejected('Prüfung läuft bereits.');
             }
             $gap = $this->config->int('manual.min_gap_minutes');
-            $last = $this->manualChecks->lastForRoute($routeId);
+            $last = $this->runs->lastManualTriggerAt($routeId);
             if ($last !== null && Time::parse($last) > $now->modify('-' . $gap . ' minutes')) {
                 return EnqueueResult::rejected(sprintf('Die letzte manuelle Prüfung dieser Route liegt weniger als %d Minuten zurück.', $gap));
             }
             $dayStart = Time::iso($now->setTimezone(new DateTimeZone('UTC'))->setTime(0, 0));
             $perRoute = $this->config->int('manual.per_route_per_day');
-            if ($this->manualChecks->countForRouteSince($routeId, $dayStart) >= $perRoute) {
+            if ($this->runs->countManualTriggersForRouteSince($routeId, $dayStart) >= $perRoute) {
                 return EnqueueResult::rejected(sprintf('Tageslimit erreicht: höchstens %d manuelle Prüfungen pro Route und Tag.', $perRoute));
             }
             $global = $this->config->int('manual.global_per_day');
-            if ($this->manualChecks->countSince($dayStart) >= $global) {
+            if ($this->runs->countManualTriggersSince($dayStart) >= $global) {
                 return EnqueueResult::rejected(sprintf('Tageslimit erreicht: höchstens %d manuelle Prüfungen pro Tag.', $global));
             }
             $circuit = $this->providerStates->get(NetPolicy::BROUTER)->circuitOpenUntil;
@@ -111,20 +111,24 @@ final class Scheduler
             }
 
             try {
-                $runId = $this->runs->insert($routeId, $reference->id, $reference->waypointSetId, $trigger, $nowIso, ['force' => $force]);
+                $runId = $this->runs->insert(
+                    $routeId,
+                    $reference->id,
+                    'check',
+                    $trigger,
+                    $reference->waypointsJson,
+                    $nowIso,
+                    $force ? ['force' => true] : [],
+                );
             } catch (RunAlreadyActive) {
                 return EnqueueResult::rejected('Prüfung läuft bereits.');
             }
-            $this->manualChecks->add($routeId, $nowIso);
             $this->logger->info('manual run queued', ['route' => $routeId, 'run' => $runId, 'trigger' => $trigger]);
 
             return EnqueueResult::queued($runId);
         });
     }
 
-    /**
-     * Next date after a finished check run (section 8.1). Not used for setup runs.
-     */
     public function afterRun(RunRecord $run): void
     {
         if ($run->isSetup()) {
@@ -139,7 +143,7 @@ final class Scheduler
         $interval = '+' . $route->checkIntervalDays . ' days';
         $retryHours = array_values(array_map('intval', $this->config->array('schedule.technical_retry_hours')));
 
-        if ($run->status === 'failed_technical') {
+        if ($run->status === 'failed') {
             $failures = $this->runs->trailingTechnicalFailures($route->id);
             if ($failures >= 1 && $failures <= count($retryHours)) {
                 $next = $now->modify('+' . $retryHours[$failures - 1] . ' hours');
@@ -151,23 +155,16 @@ final class Scheduler
                     $failures,
                 ));
             }
-            $this->routes->setSchedule($route->id, null, Time::iso($next), $run->id);
+            $this->routes->setSchedule($route->id, null, Time::iso($next));
 
             return;
         }
 
-        if ($run->status === 'completed' && $run->flag('partial') && $retryHours !== []) {
-            $this->routes->setSchedule($route->id, Time::iso($finished), Time::iso($now->modify('+' . $retryHours[0] . ' hours')), $run->id);
-
-            return;
-        }
-
-        if ($run->status === 'completed' || $run->status === 'skipped_unchanged') {
-            $this->routes->setSchedule($route->id, Time::iso($finished), Time::iso($finished->modify($interval)), $run->id);
+        if ($run->status === 'completed') {
+            $this->routes->setSchedule($route->id, Time::iso($finished), Time::iso($finished->modify($interval)));
         }
     }
 
-    /** First date after confirming a reference: now + interval + jitter (0 … jitter_max_minutes). */
     public function firstCheckAfterConfirmation(int $intervalDays): DateTimeImmutable
     {
         $jitter = $this->random->int(0, max(0, $this->config->int('schedule.jitter_max_minutes')));

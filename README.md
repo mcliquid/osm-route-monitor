@@ -111,20 +111,20 @@ Die Tests verwenden kein Netzwerk; ein Test-Bootstrap blockiert HTTP(S)-Streams,
 
 ## Sicherung und Wiederherstellung
 
-Wichtig sind die Datenbank `data/app.sqlite` **und** die GPX-Dateien unter `data/gpx/`.
+Nach dem Scope-Reset liegt **alles** in `data/app.sqlite` (inklusive Original-GPX als BLOB).
 
-- Die tägliche automatische Sicherung in `data/backups/` (14 tägliche, 8 wöchentliche Stände) enthält **nur die Datenbank**.
-- Der ZIP-Export in der Oberfläche enthält Datenbank und GPX-Dateien. Er meldet eine bereits fehlende GPX-Datei nicht. Nach jeder Referenzbestätigung herunterladen und außerhalb des Servers aufbewahren.
+- Die tägliche Sicherung in `data/backups/` rotiert Kopien von `app.sqlite`.
+- Zusätzlich nach jeder Referenzbestätigung die Datei per SFTP herunterladen.
 
-Wiederherstellung mit dem heutigen Code (von Hand, nicht gegen Abbruch geschützt):
+Wiederherstellung (von Hand):
 
-1. KAS-Cronjob deaktivieren und die Anwendung nicht benutzen.
-2. Das ganze Verzeichnis `data/` als Rückweg kopieren.
-3. `data/app.sqlite` und `data/gpx/` aus **demselben** Export ersetzen, nicht mischen. Reste wie `app.sqlite-journal` der alten Datenbank entfernen.
-4. Die Anwendung aufrufen: Der Migrator ergänzt fehlende Migrationen. Routen, Referenzen und den Download der Original-GPX prüfen.
-5. Erst danach den Cronjob wieder aktivieren.
+1. KAS-Cronjob deaktivieren.
+2. Aktuelles `data/` als Rückweg kopieren.
+3. Gewünschte `app.sqlite` nach `data/app.sqlite` legen; `-journal`/`-wal` der alten Datei entfernen.
+4. Anwendung prüfen (Routen, GPX-Download).
+5. Cronjob wieder aktivieren.
 
-Achtung: Noch offene Mails aus der Sicherung können erneut versendet werden, und Tageszähler springen auf den alten Stand zurück. Eine geprüfte Wiederherstellung ohne diese Schwächen ist geplant (Blöcke R2a und R10).
+Hinweis: Zurückgespielte Stände können `mail_pending`-Merkern und API-Zähler aus der Vergangenheit mitbringen.
 
 ## Sicherheitshinweise
 

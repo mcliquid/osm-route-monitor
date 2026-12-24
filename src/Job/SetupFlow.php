@@ -6,7 +6,6 @@ namespace App\Job;
 
 use App\Db\Database;
 use App\Finding\FindingService;
-use App\Geo\BoundingBox;
 use App\Geo\Haversine;
 use App\Geo\LatLon;
 use App\Geo\Polyline;
@@ -14,10 +13,8 @@ use App\Geo\Projection;
 use App\Geo\SegmentIndex;
 use App\Geo\Track;
 use App\Net\BudgetExceeded;
-use App\Net\CircuitOpen;
-use App\Net\LimitReached;
 use App\Planning\AssembledRoute;
-use App\Planning\Chunk;
+use App\Routing\RoutingProvider;
 use App\Planning\ChunkConfig;
 use App\Planning\ChunkPlanner;
 use App\Planning\PlannerConfig;
@@ -26,7 +23,6 @@ use App\Planning\Waypoint;
 use App\Planning\WaypointPlan;
 use App\Planning\WaypointPlanner;
 use App\Planning\WaypointSnap;
-use App\Repository\ChunkRecord;
 use App\Repository\ChunkRepository;
 use App\Repository\NewReference;
 use App\Repository\ReferenceRepository;
@@ -37,7 +33,6 @@ use App\Repository\RunAlreadyActive;
 use App\Repository\RunRecord;
 use App\Repository\RunRepository;
 use App\Repository\WaypointSetRepository;
-use App\Routing\RoutingProvider;
 use App\Support\Clock;
 use App\Support\Logger;
 use App\Support\Time;
@@ -67,7 +62,7 @@ final class SetupFlow
     }
 
     /**
-     * Starts a setup run. Modes: auto (plan from GPX), manual (given plan), rebase (current reference's set).
+     * Starts a setup run. Modes: auto (plan from GPX) or manual (given plan).
      *
      * @throws ValidationException
      * @throws RunAlreadyActive
@@ -79,36 +74,28 @@ final class SetupFlow
             $nowIso = Time::iso($this->clock->now());
             $this->references->discardCandidates($routeId);
 
-            $reuseRunId = null;
             if ($mode === 'auto') {
                 $track = WaypointPlanner::prepare(Polyline::decode($route->gpxGeometry), $this->planner);
-                $setId = $this->waypointSets->insert($routeId, 'auto', WaypointPlanner::plan($track, $this->planner), $nowIso);
+                $waypointPlan = WaypointPlanner::plan($track, $this->planner);
             } elseif ($mode === 'manual') {
                 if ($plan === null || $plan->count() < 2) {
                     throw new ValidationException('Mindestens Start- und Endpunkt sind nötig.');
                 }
-                $setId = $this->waypointSets->insert($routeId, 'manual', $plan, $nowIso);
-                // Reuse finished chunks of the previous setup whose waypoint coordinates still match.
-                $reuseRunId = $this->runs->latestSetup($routeId)?->id;
-            } elseif ($mode === 'rebase') {
-                $reference = $this->references->current($routeId);
-                if ($reference === null) {
-                    throw new ValidationException('Es gibt keine bestätigte Referenz zum Neubauen.');
-                }
-                $set = $this->waypointSets->find($reference->waypointSetId);
-                if ($set === null) {
-                    throw new ValidationException('Der Stützpunktsatz der Referenz fehlt.');
-                }
-                $setId = $set->id;
+                $waypointPlan = $plan;
             } else {
                 throw new ValidationException('Unbekannter Setup-Modus.');
             }
 
-            $summary = ['mode' => $mode, 'pass' => 0];
-            if ($reuseRunId !== null) {
-                $summary['reuse_run_id'] = $reuseRunId;
-            }
-            $runId = $this->runs->insert($routeId, null, $setId, 'setup', $nowIso, $summary);
+            $summary = ['mode' => $mode, 'pass' => 0, 'phase' => 'route'];
+            $runId = $this->runs->insert(
+                $routeId,
+                null,
+                'setup',
+                'setup',
+                $waypointPlan->toJson(),
+                $nowIso,
+                $summary,
+            );
             if (!in_array($route->status, ['active', 'paused'], true)) {
                 $this->routes->setStatus($routeId, 'setup_running', $nowIso);
             }
@@ -118,25 +105,16 @@ final class SetupFlow
         });
     }
 
-    /** One unit of a setup run (queued → probing → routing → finalize / refine). */
     public function step(RunRecord $run, Budget $budget): StepResult
     {
         return match ($run->status) {
-            'queued' => $this->enterProbing($run),
-            'probing' => $this->probe($run, $budget),
-            'routing' => $this->routeOrAdvance($run, $budget),
+            'waiting' => $this->beginRouting($run),
+            'running' => $this->routeOrAdvance($run, $budget),
             default => StepResult::YIELD,
         };
     }
 
-    private function enterProbing(RunRecord $run): StepResult
-    {
-        $this->runs->markStarted($run->id, 'probing', Time::iso($this->clock->now()));
-
-        return StepResult::CONTINUE;
-    }
-
-    private function probe(RunRecord $run, Budget $budget): StepResult
+    private function beginRouting(RunRecord $run): StepResult
     {
         $route = $this->routes->find($run->routeId);
         if ($route === null || $route->isDeleted()) {
@@ -144,50 +122,27 @@ final class SetupFlow
 
             return StepResult::CONTINUE;
         }
-        if (!$budget->allowsRequest()) {
-            return StepResult::STOP;
+        if (!$this->runs->tryAdvanceStatus($run->id, 'waiting', 'running', Time::iso($this->clock->now()))) {
+            return $this->runs->isActive($run->id) ? StepResult::YIELD : StepResult::CONTINUE;
         }
-
-        $box = BoundingBox::fromJson($route->bbox);
-        $dataVersion = null;
-        $profileHash = null;
-        try {
-            $dataVersion = $this->provider->dataVersion($box);
-            $profileHash = $this->provider->profileHash($route->profile);
-        } catch (BudgetExceeded) {
-            return StepResult::STOP;
-        } catch (LimitReached | CircuitOpen) {
-            // Probes that fail are treated as "unknown"; the setup still routes.
-        }
-
-        $this->runs->setProbe(
-            $run->id,
-            $dataVersion?->snapshotTime === null ? null : Time::iso($dataVersion->snapshotTime),
-            $dataVersion?->fingerprint,
-            $profileHash,
-        );
         $this->createChunks($run);
-        $this->runs->setStatus($run->id, 'routing');
 
         return StepResult::CONTINUE;
     }
 
-    private function nextPass(RunRecord $run, int $routeId, WaypointPlan $oldPlan, WaypointPlan $refined, int $pass): StepResult
+    private function nextPass(RunRecord $run, int $routeId, WaypointPlan $refined, int $pass): StepResult
     {
-        return $this->db->transaction(function () use ($run, $routeId, $oldPlan, $refined, $pass): StepResult {
+        return $this->db->transaction(function () use ($run, $refined, $pass): StepResult {
             $fresh = $this->runs->find($run->id);
-            if ($fresh === null || $fresh->status !== 'routing') {
+            if ($fresh === null || $fresh->status !== 'running') {
                 return StepResult::CONTINUE;
             }
-            $reuse = $this->indexChunks($this->chunks->forRun($run->id), $oldPlan);
             $nowIso = Time::iso($this->clock->now());
-            $newSetId = $this->waypointSets->insert($routeId, 'refined', $refined, $nowIso);
-            $this->runs->setWaypointSet($run->id, $newSetId);
+            $this->waypointSets->writeRunWaypoints($run->id, $refined);
             $summary = $fresh->summary;
             $summary['pass'] = $pass;
-            unset($summary['reuse_run_id']);
             $this->runs->setSummary($run->id, $summary);
-            $this->writeChunks($run->id, $refined, $reuse, $fresh, null);
+            $this->writeChunks($run->id, $refined);
 
             return StepResult::CONTINUE;
         });
@@ -195,39 +150,18 @@ final class SetupFlow
 
     private function createChunks(RunRecord $run): void
     {
-        $set = $this->waypointSets->find($run->waypointSetId);
-        if ($set === null) {
-            throw new \LogicException('Waypoint set ' . $run->waypointSetId . ' missing.');
-        }
-        $reuseId = $run->summaryInt('reuse_run_id');
-        $reuseRun = $reuseId > 0 ? $this->runs->find($reuseId) : null;
-        $reuse = [];
-        if ($reuseRun !== null) {
-            $reusePlan = $this->waypointSets->find($reuseRun->waypointSetId)?->plan;
-            $reuse = $this->indexChunks($this->chunks->forRun($reuseId), $reusePlan);
-        }
-        $this->writeChunks($run->id, $set->plan, $reuse, $run, $reuseRun);
+        $plan = $this->waypointSets->planForRun($run->id);
+        $this->writeChunks($run->id, $plan);
     }
 
-    /**
-     * @param array<string,ChunkRecord> $reuse
-     */
-    private function writeChunks(int $runId, WaypointPlan $plan, array $reuse, RunRecord $run, ?RunRecord $reuseRun): void
+    private function writeChunks(int $runId, WaypointPlan $plan): void
     {
         $chunks = ChunkPlanner::chunks($plan, $this->chunkConfig);
         $this->chunks->deleteForRun($runId);
-        $done = 0;
         foreach ($chunks as $chunk) {
-            $previous = $reuse[self::chunkKey($plan, $chunk)] ?? null;
-            if ($previous !== null && $previous->status === 'done' && $previous->geometry !== null
-                && self::chunkReusable($previous, $reuseRun, $run)) {
-                $this->chunks->insertDone($runId, $chunk->index, $chunk->startIndex, $chunk->endIndex, $previous);
-                $done++;
-            } else {
-                $this->chunks->insertPending($runId, $chunk->index, $chunk->startIndex, $chunk->endIndex);
-            }
+            $this->chunks->insertPending($runId, $chunk->index, $chunk->startIndex, $chunk->endIndex);
         }
-        $this->runs->setChunkCounts($runId, count($chunks), $done);
+        $this->runs->setChunkCounts($runId, count($chunks), 0);
     }
 
     private function routeOrAdvance(RunRecord $run, Budget $budget): StepResult
@@ -238,25 +172,22 @@ final class SetupFlow
 
             return StepResult::CONTINUE;
         }
-        if (!$this->ensureRoutingChunks($run, $route)) {
+        if (!$this->ensureRoutingChunks($run)) {
             return StepResult::CONTINUE;
         }
-        $set = $this->waypointSets->find($run->waypointSetId);
-        if ($set === null) {
-            throw new \LogicException('Waypoint set missing.');
-        }
+        $plan = $this->waypointSets->planForRun($run->id);
 
-        $result = $this->routing->step($run, $set->plan, $route->profile, $budget);
+        $result = $this->routing->step($run, $plan, $route->profile, $budget);
         if ($result !== null) {
             return $result;
         }
 
         $counts = $this->chunks->statusCounts($run->id);
-        if ($counts['failed_transient'] > 0 || $counts['failed_routing'] > 0) {
+        if ($counts['failed'] > 0 || $counts['no_route'] > 0) {
             return $this->failTechnical($run, $route);
         }
 
-        return $this->afterRouting($run, $route, $set->plan);
+        return $this->afterRouting($run, $route, $plan);
     }
 
     private function afterRouting(RunRecord $run, RouteRecord $route, WaypointPlan $plan): StepResult
@@ -271,7 +202,7 @@ final class SetupFlow
             $refined = WaypointPlanner::refine($gpx, $assembled->track(), $projected, $this->planner) ?? $projected;
             $refined = WaypointPlanner::markSuspicious($refined, WaypointPlanner::divergences($gpx, $assembled->track(), $this->planner));
 
-            return $this->nextPass($run, $route->id, $plan, $refined, 1);
+            return $this->nextPass($run, $route->id, $refined, 1);
         }
 
         if ($mode === 'auto' && $pass > 0 && $pass < $this->planner->maxRefineIterations) {
@@ -279,7 +210,7 @@ final class SetupFlow
             if ($refined !== null) {
                 $refined = WaypointPlanner::markSuspicious($refined, WaypointPlanner::divergences($gpx, $assembled->track(), $this->planner));
 
-                return $this->nextPass($run, $route->id, $plan, $refined, $pass + 1);
+                return $this->nextPass($run, $route->id, $refined, $pass + 1);
             }
         }
 
@@ -305,10 +236,12 @@ final class SetupFlow
             ];
         }
 
-        $this->db->transaction(function () use ($run, $route, $fresh, $assembled, $chunks, $divergences, $nowIso): void {
+        $profileHash = $this->profileHash($route, $fresh);
+        $waypointsJson = $this->waypointSets->planForRun($run->id)->toJson();
+        $this->db->transaction(function () use ($run, $route, $assembled, $chunks, $divergences, $nowIso, $profileHash, $waypointsJson): void {
             $this->references->insertCandidate(new NewReference(
                 $route->id,
-                $fresh->waypointSetId,
+                $waypointsJson,
                 Polyline::encode($assembled->geometry),
                 $assembled->geometryLengthM(),
                 Row::encode($chunks),
@@ -317,9 +250,7 @@ final class SetupFlow
                 Row::encode(array_map(static fn ($d) => $d->toArray(), $divergences)),
                 $assembled->engineVersion,
                 $route->profile,
-                $fresh->profileHash,
-                $fresh->dataTimestamp,
-                $fresh->dataFingerprint,
+                $profileHash,
                 $run->id,
                 $nowIso,
             ));
@@ -344,7 +275,7 @@ final class SetupFlow
     private function failTechnical(RunRecord $run, RouteRecord $route): StepResult
     {
         $nowIso = Time::iso($this->clock->now());
-        $this->runs->finish($run->id, 'failed_technical', $nowIso, 'TECHNICAL', 'Setup-Routing fehlgeschlagen');
+        $this->runs->finish($run->id, 'failed', $nowIso, 'TECHNICAL', 'Setup-Routing fehlgeschlagen');
         if (!in_array($route->status, ['active', 'paused'], true)) {
             $this->routes->setStatus($route->id, 'setup_failed', $nowIso);
         }
@@ -367,11 +298,6 @@ final class SetupFlow
         return ReferenceBuilder::assemble($results, $plan, $chunks);
     }
 
-    /**
-     * Confirms a candidate (section 5.5). Requires the reviewed checkbox.
-     *
-     * @throws ValidationException
-     */
     public function confirm(int $routeId, int $referenceId, bool $reviewed): void
     {
         if (!$reviewed) {
@@ -399,12 +325,7 @@ final class SetupFlow
         });
     }
 
-    /**
-     * Validates and stores a manually edited waypoint plan, then starts a setup run.
-     *
-     * @param list<array{lat:float,lon:float,locked?:bool}> $points
-     * @throws ValidationException
-     */
+    /** @param list<array{lat:float,lon:float,locked?:bool}> $points */
     public function saveWaypoints(int $routeId, array $points): int
     {
         $route = $this->requireEditable($routeId);
@@ -465,9 +386,6 @@ final class SetupFlow
         return $this->start($routeId, 'manual', new WaypointPlan($waypoints));
     }
 
-    /**
-     * Nearest foot point on the GPX track with s in [minS, maxS] (closed loops avoid snapping to the wrong lap).
-     */
     private static function forwardGpxPosition(
         Track $gpx,
         SegmentIndex $index,
@@ -513,81 +431,43 @@ final class SetupFlow
         return $route;
     }
 
-    /**
-     * @param list<ChunkRecord> $chunks
-     * @return array<string,ChunkRecord>
-     */
-    private function indexChunks(array $chunks, ?WaypointPlan $plan): array
+    private function ensureRoutingChunks(RunRecord $run): bool
     {
-        if ($plan === null) {
-            return [];
-        }
-        $out = [];
-        foreach ($chunks as $chunk) {
-            $out[self::chunkKey($plan, new Chunk($chunk->chunkIndex, $chunk->wpFrom, $chunk->wpTo, 0.0))] = $chunk;
-        }
-
-        return $out;
-    }
-
-    private static function chunkKey(WaypointPlan $plan, Chunk $chunk): string
-    {
-        $parts = [];
-        for ($i = $chunk->startIndex; $i <= $chunk->endIndex; $i++) {
-            $p = $plan->waypoints[$i]->point;
-            $parts[] = sprintf('%.6F,%.6F', $p->lat, $p->lon);
-        }
-
-        return implode('|', $parts);
-    }
-
-    private function ensureRoutingChunks(RunRecord $run, RouteRecord $route): bool
-    {
-        $chunks = $this->chunks->forRun($run->id);
-        if ($chunks !== []) {
+        if ($this->chunks->forRun($run->id) !== []) {
             return true;
+        }
+        $route = $this->routes->find($run->routeId);
+        if ($route === null) {
+            return false;
         }
         if ($run->chunksTotal > 0) {
             $this->failTechnical($run, $route);
 
             return false;
         }
-        $set = $this->waypointSets->find($run->waypointSetId);
-        if ($set === null) {
+        try {
+            $this->createChunks($run);
+        } catch (\Throwable) {
             $this->failTechnical($run, $route);
 
             return false;
         }
-        $reuseId = $run->summaryInt('reuse_run_id');
-        $reuseRun = $reuseId > 0 ? $this->runs->find($reuseId) : null;
-        $reuse = [];
-        if ($reuseRun !== null) {
-            $reusePlan = $this->waypointSets->find($reuseRun->waypointSetId)?->plan;
-            $reuse = $this->indexChunks($this->chunks->forRun($reuseId), $reusePlan);
-        }
-        $this->writeChunks($run->id, $set->plan, $reuse, $run, $reuseRun);
 
         return $this->chunks->forRun($run->id) !== [];
     }
 
-    private static function chunkReusable(ChunkRecord $chunk, ?RunRecord $reuseRun, RunRecord $current): bool
+    private function profileHash(RouteRecord $route, RunRecord $run): ?string
     {
-        if ($reuseRun === null || $reuseRun->dataFingerprint === null || $reuseRun->dataFingerprint === '') {
-            return false;
+        if ($run->profileHash !== null && $run->profileHash !== '') {
+            return $run->profileHash;
         }
-        if ($current->dataFingerprint !== null && $current->dataFingerprint !== ''
-            && $reuseRun->dataFingerprint !== $current->dataFingerprint) {
-            return false;
-        }
-        if ($current->profileHash !== null && $reuseRun->profileHash !== null
-            && $reuseRun->profileHash !== $current->profileHash) {
-            return false;
-        }
-        if ($chunk->engineVersion !== '' && $reuseRun->engineVersion !== null && $reuseRun->engineVersion !== ''
-            && strcasecmp($reuseRun->engineVersion, (string) $chunk->engineVersion) !== 0) {
-            return false;
-        }
+        try {
+            $hash = $this->provider->profileHash($route->profile);
+            $this->runs->setProbe($run->id, $hash);
 
-        return true;
+            return $hash;
+        } catch (BudgetExceeded) {
+            return null;
+        }
     }
 }

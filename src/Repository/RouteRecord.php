@@ -17,10 +17,8 @@ final class RouteRecord
         public readonly string $profile,
         public readonly int $checkIntervalDays,
         public readonly ?string $nextCheckAt,
-        public readonly ?string $lastCheckAt,
-        public readonly ?int $lastRunId,
-        public readonly ?int $currentReferenceId,
-        public readonly string $gpxPath,
+        public readonly ?string $lastOkAt,
+        public readonly ?int $referenceId,
         public readonly string $gpxSha256,
         public readonly string $gpxOriginalName,
         public readonly string $gpxGeometry,
@@ -43,11 +41,9 @@ final class RouteRecord
             (string) $row['status'],
             (string) $row['profile'],
             (int) $row['check_interval_days'],
-            self::nullableString($row['next_check_at']),
-            self::nullableString($row['last_check_at']),
-            $row['last_run_id'] === null ? null : (int) $row['last_run_id'],
-            $row['current_reference_id'] === null ? null : (int) $row['current_reference_id'],
-            (string) $row['gpx_path'],
+            self::nullableString($row['next_check_at'] ?? null),
+            self::nullableString($row['last_ok_at'] ?? null),
+            $row['reference_id'] === null ? null : (int) $row['reference_id'],
             (string) $row['gpx_sha256'],
             (string) $row['gpx_original_name'],
             (string) $row['gpx_geometry'],
@@ -56,8 +52,14 @@ final class RouteRecord
             (string) $row['bbox'],
             (string) $row['created_at'],
             (string) $row['updated_at'],
-            self::nullableString($row['deleted_at']),
+            self::nullableString($row['deleted_at'] ?? null),
         );
+    }
+
+    /** @deprecated use referenceId */
+    public function referenceId(): ?int
+    {
+        return $this->referenceId;
     }
 
     public function isDeleted(): bool

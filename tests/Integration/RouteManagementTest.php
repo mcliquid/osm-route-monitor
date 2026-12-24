@@ -61,16 +61,14 @@ final class RouteManagementTest extends TestCase
         self::assertSame(0, $row['is_loop']);
         self::assertEqualsWithDelta(3000.0, (float) $row['gpx_length_m'], 5.0);
         self::assertSame(hash('sha256', $original), $row['gpx_sha256']);
-        self::assertSame('gpx/' . $id . '/' . hash('sha256', $original) . '.gpx', $row['gpx_path']);
+        self::assertSame($original, $row['gpx_original']);
         self::assertSame('2027-01-15T12:00:00Z', $row['created_at']);
         self::assertCount(2, Polyline::decode((string) $row['gpx_geometry']), 'a straight line simplifies to its end points');
         $bbox = json_decode((string) $row['bbox'], true);
         self::assertIsArray($bbox);
         self::assertCount(4, $bbox);
 
-        $stored = $app->tmp->path . '/' . $row['gpx_path'];
-        self::assertFileExists($stored);
-        self::assertSame($original, file_get_contents($stored), 'original bytes must stay untouched');
+        self::assertSame($original, $app->routes()->readGpxOriginal($id), 'original bytes must stay in the database');
     }
 
     public function testDetailPageShowsMapContainerAndOverviewListsRoute(): void
@@ -108,10 +106,10 @@ final class RouteManagementTest extends TestCase
 
         $id = $this->routeId($this->upload($app, clientName: '../../evil.php'));
 
-        $row = $app->db->fetchOne('SELECT gpx_original_name, gpx_path FROM routes WHERE id = ?', [$id]);
+        $row = $app->db->fetchOne('SELECT gpx_original_name, gpx_sha256 FROM routes WHERE id = ?', [$id]);
         self::assertNotNull($row);
         self::assertSame('evil.php', $row['gpx_original_name']);
-        self::assertSame([hash('sha256', Fixtures::read('gpx/simple_line.gpx')) . '.gpx'], array_values(array_diff(scandir($app->tmp->path . '/gpx/' . $id) ?: [], ['.', '..'])));
+        self::assertSame(hash('sha256', Fixtures::read('gpx/simple_line.gpx')), $row['gpx_sha256']);
         self::assertFileDoesNotExist($app->tmp->path . '/evil.php');
         self::assertFileDoesNotExist(dirname($app->tmp->path) . '/evil.php');
         self::assertFileDoesNotExist($app->tmp->path . '/gpx/evil.php');
@@ -208,7 +206,7 @@ final class RouteManagementTest extends TestCase
         self::assertSame(['name' => 'Neuer Name', 'description' => 'Neu', 'check_interval_days' => 14, 'next_check_at' => null], $row);
 
         // Active route, last check 3 days ago: next check = last + 20 days.
-        $app->db->execute("UPDATE routes SET status = 'active', last_check_at = '2027-01-12T12:00:00Z', next_check_at = '2027-01-26T12:00:00Z' WHERE id = ?", [$id]);
+        $app->db->execute("UPDATE routes SET status = 'active', last_ok_at = '2027-01-12T12:00:00Z', next_check_at = '2027-01-26T12:00:00Z' WHERE id = ?", [$id]);
         $app->postWithCsrf('/routes/' . $id . '/rename', ['name' => 'Neuer Name', 'description' => '', 'interval_days' => '20']);
         self::assertSame('2027-02-01T12:00:00Z', $app->db->fetchValue('SELECT next_check_at FROM routes WHERE id = ?', [$id]));
 
@@ -238,30 +236,26 @@ final class RouteManagementTest extends TestCase
     {
         $app = $this->loggedInApp();
         $id = $this->routeId($this->upload($app));
-        $setId = DbFixtures::insertWaypointSet($app->db, $id);
-        $runId = DbFixtures::insertRun($app->db, $id, $setId, 'routing');
+        $runId = DbFixtures::insertRun($app->db, $id, '[]', 'setup', 'setup', 'running');
         $app->db->execute("UPDATE routes SET status = 'active', next_check_at = '2027-01-20T00:00:00Z' WHERE id = ?", [$id]);
 
         self::assertSame(303, $app->postWithCsrf('/routes/' . $id . '/delete', ['confirm_name' => 'falscher Name'])->status);
         self::assertSame(1, $app->db->fetchValue('SELECT COUNT(*) FROM routes'));
-        self::assertSame('routing', $app->db->fetchValue('SELECT status FROM check_runs WHERE id = ?', [$runId]));
+        self::assertSame('running', $app->db->fetchValue('SELECT status FROM runs WHERE id = ?', [$runId]));
 
         $deleted = $app->postWithCsrf('/routes/' . $id . '/delete', ['confirm_name' => ' Mallorca Testrunde ']);
         self::assertSame(303, $deleted->status);
         self::assertSame('/', $deleted->header('Location'));
         self::assertSame(0, $app->db->fetchValue('SELECT COUNT(*) FROM routes'));
-        self::assertSame(0, $app->db->fetchValue('SELECT COUNT(*) FROM waypoint_sets'), 'cascade');
-        self::assertSame(0, $app->db->fetchValue('SELECT COUNT(*) FROM check_runs'), 'cascade');
-        self::assertDirectoryDoesNotExist($app->tmp->path . '/gpx/' . $id);
+        self::assertSame(0, $app->db->fetchValue('SELECT COUNT(*) FROM runs'), 'cascade');
     }
 
     public function testPermanentDeleteWorksForRouteWithConfirmedReference(): void
     {
         $app = $this->loggedInApp();
         $id = $this->routeId($this->upload($app));
-        $setId = DbFixtures::insertWaypointSet($app->db, $id);
-        $referenceId = DbFixtures::insertReference($app->db, $id, $setId, 'confirmed', '2027-01-10T00:00:00Z');
-        $app->db->execute('UPDATE routes SET current_reference_id = ? WHERE id = ?', [$referenceId, $id]);
+        $referenceId = DbFixtures::insertReference($app->db, $id, '[]', 'confirmed', '2027-01-10T00:00:00Z');
+        $app->db->execute('UPDATE routes SET reference_id = ? WHERE id = ?', [$referenceId, $id]);
 
         $app->postWithCsrf('/routes/' . $id . '/delete', ['confirm_name' => 'Mallorca Testrunde']);
 
@@ -298,18 +292,19 @@ final class RouteManagementTest extends TestCase
         self::assertSame(404, $app->request('GET', '/download/routes/' . $id . '/whatever.gpx')->status);
 
         $line = GeoFactory::line(2000.0, 100.0);
-        $setId = DbFixtures::insertWaypointSet($app->db, $id);
+        $waypoints = '[]';
+        $refId = DbFixtures::insertReference($app->db, $id, $waypoints, 'candidate', null);
         $app->db->execute(
-            "INSERT INTO reference_routes (route_id, waypoint_set_id, status, geometry, length_m, chunks, way_segments, waypoint_snaps,
-                gpx_divergence, engine_version, profile, created_at, confirmed_at)
-             VALUES (?, ?, 'confirmed', ?, 2000, '[]', '[]', '[]', '[]', 'BRouter-1.7', 'fastbike', '2027-01-10T00:00:00Z', '2027-01-10T00:00:00Z')",
-            [$id, $setId, Polyline::encode($line)],
+            'UPDATE reference_routes SET geometry = ?, status = ?, confirmed_at = ? WHERE id = ?',
+            [Polyline::encode($line), 'confirmed', '2027-01-10T00:00:00Z', $refId],
         );
-        $app->db->execute('UPDATE routes SET current_reference_id = ? WHERE id = ?', [$app->db->lastInsertId(), $id]);
+        $app->db->execute('UPDATE routes SET reference_id = ?, status = ? WHERE id = ?', [$refId, 'active', $id]);
+        $currentGeom = Polyline::encode(array_slice($line, 0, 11));
+        $summary = json_encode(['partial' => false, 'coverage_complete' => true, 'geometry' => $currentGeom], JSON_THROW_ON_ERROR);
         $app->db->execute(
-            "INSERT INTO check_runs (route_id, waypoint_set_id, trigger, status, queued_at, geometry, summary)
-             VALUES (?, ?, 'scheduled', 'completed', '2027-01-12T00:00:00Z', ?, ?)",
-            [$id, $setId, Polyline::encode(array_slice($line, 0, 11)), '{"partial":false,"coverage_complete":true}'],
+            "INSERT INTO runs (route_id, reference_id, kind, waypoints, trigger, status, queued_at, finished_at, summary)
+             VALUES (?, ?, 'check', ?, 'scheduled', 'completed', '2027-01-12T00:00:00Z', '2027-01-12T01:00:00Z', ?)",
+            [$id, $refId, $waypoints, $summary],
         );
 
         $reference = $app->request('GET', '/download/routes/' . $id . '/reference.gpx');

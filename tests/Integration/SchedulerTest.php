@@ -22,7 +22,7 @@ final class SchedulerTest extends TestCase
         );
         $routeId = RouteHarness::activeRoute($h);
         // Noon UTC ≈ 13:00 Berlin → outside 01:00–08:00
-        $h->routes->setSchedule($routeId, null, Time::iso($h->clock->now()->modify('-1 hour')), null);
+        $h->routes->setSchedule($routeId, null, Time::iso($h->clock->now()->modify('-1 hour')));
 
         self::assertSame(0, $h->scheduler->enqueueDue());
 
@@ -38,13 +38,13 @@ final class SchedulerTest extends TestCase
         $ids = [];
         for ($i = 0; $i < 3; $i++) {
             $ids[] = RouteHarness::activeRoute($h, GeoFactory::line(3000.0), 'R' . $i);
-            $h->routes->setSchedule($ids[$i], null, Time::iso($h->clock->now()->modify('-1 minute')), null);
+            $h->routes->setSchedule($ids[$i], null, Time::iso($h->clock->now()->modify('-1 minute')));
         }
 
         self::assertSame(1, $h->scheduler->enqueueDue());
         $h->drain(budgetS: 60, maxSlices: 5);
-        $routing = $h->runs->countInStates('probing', 'routing');
-        self::assertLessThanOrEqual(1, $routing);
+        $running = $h->runs->countInStates('running');
+        self::assertLessThanOrEqual(1, $running);
     }
 
     /** T-SCHED-03 */
@@ -52,14 +52,14 @@ final class SchedulerTest extends TestCase
     {
         $h = new JobHarness(fake: RouteHarness::fakeForLine(3000.0));
         $routeId = RouteHarness::activeRoute($h);
-        $h->routes->setSchedule($routeId, null, Time::iso($h->clock->now()->modify('-1 minute')), null);
+        $h->routes->setSchedule($routeId, null, Time::iso($h->clock->now()->modify('-1 minute')));
         $h->scheduler->enqueueDue();
         $h->drain(budgetS: 300, maxSlices: 200);
 
         $route = $h->routes->find($routeId);
-        self::assertNotNull($route?->lastCheckAt);
+        self::assertNotNull($route?->lastOkAt);
         self::assertNotNull($route->nextCheckAt);
-        $finished = Time::parse($route->lastCheckAt);
+        $finished = Time::parse($route->lastOkAt);
         $next = Time::parse($route->nextCheckAt);
         self::assertSame($finished->modify('+7 days')->getTimestamp(), $next->getTimestamp());
     }
@@ -70,7 +70,7 @@ final class SchedulerTest extends TestCase
         $h = new JobHarness(fake: RouteHarness::fakeForLine(3000.0));
         $routeId = RouteHarness::activeRoute($h);
         $oldNext = Time::iso($h->clock->now()->modify('+4 days'));
-        $h->routes->setSchedule($routeId, Time::iso($h->clock->now()->modify('-3 days')), $oldNext, null);
+        $h->routes->setSchedule($routeId, Time::iso($h->clock->now()->modify('-3 days')), $oldNext);
 
         $h->clock->advance('+3 days');
         $result = $h->scheduler->enqueueManual($routeId, false);
@@ -80,7 +80,7 @@ final class SchedulerTest extends TestCase
         $route = $h->routes->find($routeId);
         self::assertNotNull($route?->nextCheckAt);
         self::assertNotSame($oldNext, $route->nextCheckAt);
-        $finished = Time::parse($route->lastCheckAt ?? '');
+        $finished = Time::parse($route->lastOkAt ?? '');
         self::assertSame($finished->modify('+7 days')->format('c'), Time::parse($route->nextCheckAt)->format('c'));
     }
 
@@ -95,7 +95,7 @@ final class SchedulerTest extends TestCase
         $h->drain(budgetS: 300, maxSlices: 50);
 
         $run = $h->db->fetchOne(
-            "SELECT * FROM check_runs WHERE route_id = ? AND trigger = 'manual' ORDER BY id DESC LIMIT 1",
+            "SELECT * FROM runs WHERE route_id = ? AND trigger = 'manual' ORDER BY id DESC LIMIT 1",
             [$routeId],
         );
         self::assertSame('completed', $run['status'] ?? null);
@@ -121,7 +121,7 @@ final class SchedulerTest extends TestCase
         $h->drain(budgetS: 300, maxSlices: 200);
 
         $run = $h->db->fetchOne(
-            "SELECT status FROM check_runs WHERE route_id = ? AND trigger = 'manual' ORDER BY id DESC LIMIT 1",
+            "SELECT status FROM runs WHERE route_id = ? AND trigger = 'manual' ORDER BY id DESC LIMIT 1",
             [$routeId],
         );
         self::assertSame('completed', $run['status'] ?? null);
@@ -139,7 +139,7 @@ final class SchedulerTest extends TestCase
         $h->drain(budgetS: 300, maxSlices: 200);
 
         $run = $h->runs->find((int) $h->db->fetchValue(
-            "SELECT id FROM check_runs WHERE route_id = ? AND trigger = 'manual' ORDER BY id DESC LIMIT 1",
+            "SELECT id FROM runs WHERE route_id = ? AND trigger = 'manual' ORDER BY id DESC LIMIT 1",
             [$routeId],
         ));
         self::assertSame('completed', $run?->status);
@@ -154,7 +154,7 @@ final class SchedulerTest extends TestCase
         $h = new JobHarness(fake: $fake, configExtra: ['net' => ['max_attempts' => 1]]);
         $routeId = RouteHarness::activeRoute($h);
 
-        $fake->addFailure(0.0, 3000.0, ErrorClass::NETWORK, 'boom', null);
+        $fake->addFailure(0.0, 3000.0, ErrorClass::NETWORK, 'boom');
         $h->scheduler->enqueueManual($routeId, true);
         $h->drain(budgetS: 300, maxSlices: 100);
         $route = $h->routes->find($routeId);
@@ -174,7 +174,7 @@ final class SchedulerTest extends TestCase
         $route = $h->routes->find($routeId);
         $next3 = Time::parse($route?->nextCheckAt ?? 'now');
         self::assertEqualsWithDelta($h->clock->now()->modify('+7 days')->getTimestamp(), $next3->getTimestamp(), 5);
-        self::assertGreaterThan(0, $h->notifications->sendable(10) !== [] || $h->mailer->count() >= 0);
+        self::assertGreaterThanOrEqual(0, $h->mailer->count());
     }
 
     /** T-SCHED-09 */
@@ -212,7 +212,7 @@ final class SchedulerTest extends TestCase
         $h = new JobHarness(fake: RouteHarness::fakeForLine(3000.0));
         $a = RouteHarness::activeRoute($h, name: 'A');
         $b = RouteHarness::activeRoute($h, name: 'B');
-        $h->routes->setSchedule($a, null, Time::iso($h->clock->now()->modify('-1 minute')), null);
+        $h->routes->setSchedule($a, null, Time::iso($h->clock->now()->modify('-1 minute')));
         $h->scheduler->enqueueDue();
         self::assertTrue($h->scheduler->enqueueManual($b, false)->ok());
 

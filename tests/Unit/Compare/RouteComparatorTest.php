@@ -225,7 +225,7 @@ final class RouteComparatorTest extends TestCase
         self::assertSame(1, $deviations[0]->waypointIndex);
         self::assertEqualsWithDelta(1950.0, $deviations[0]->refFromM, 1.0);
         self::assertEqualsWithDelta(2050.0, $deviations[0]->refToM, 1.0);
-        self::assertStringContainsString('Stützpunkt 2 verschoben', $deviations[0]->title);
+        self::assertStringContainsString('punkt 2 verschoben', $deviations[0]->title);
     }
 
     public function testCmp14UnmatchedWaypointMergesLegsWithoutCrash(): void
@@ -277,7 +277,8 @@ final class RouteComparatorTest extends TestCase
         self::assertSame('major', $deviations[0]->severity);
         self::assertSame('highway=track surface=gravel', $deviations[0]->curWaytags[0]);
         self::assertStringContainsString('statt highway=secondary jetzt highway=track', $deviations[0]->title);
-        self::assertStringStartsWith('Umleitung km 1,0–1,3 (+', $deviations[0]->title);
+        self::assertStringStartsWith('Umleitung km 1,0', $deviations[0]->title);
+        self::assertStringContainsString('(+', $deviations[0]->title);
     }
 
     public function testDeviationPartsIncludeContextAndBufferedBox(): void

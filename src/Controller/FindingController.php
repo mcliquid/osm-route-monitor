@@ -10,15 +10,13 @@ use App\Finding\FindingService;
 use App\Finding\FindingStateMachine;
 use App\Finding\InvalidTransition;
 use App\Geo\BoundingBox;
+use App\Geo\Polyline;
 use App\Http\Flash;
 use App\Http\Request;
 use App\Http\Response;
-use App\Repository\DeviationRepository;
 use App\Repository\FindingRepository;
 use App\Repository\RouteRepository;
 use App\Support\ValidationException;
-use DateTimeImmutable;
-use DateTimeZone;
 
 final class FindingController
 {
@@ -26,7 +24,6 @@ final class FindingController
         private readonly View $view,
         private readonly FindingRepository $findings,
         private readonly FindingService $service,
-        private readonly DeviationRepository $deviations,
         private readonly RouteRepository $routes,
         private readonly Flash $flash,
     ) {
@@ -36,7 +33,7 @@ final class FindingController
     public function index(Request $request, array $params = []): Response
     {
         $state = $request->queryString('state');
-        $states = $state !== null && $state !== '' ? [$state] : ['open', 'accepted', 'ignored', 'osm_error'];
+        $states = $state !== null && $state !== '' ? [$state] : ['open', 'ignored'];
 
         return Response::html($this->view->render('findings/index', [
             'title' => 'Meldungen',
@@ -53,8 +50,6 @@ final class FindingController
             return Response::html($this->view->render('error', ['title' => 'Nicht gefunden', 'status' => 404, 'message' => 'Die Meldung wurde nicht gefunden.']), 404);
         }
         $route = $this->routes->find($finding->routeId);
-        $deviation = $finding->latestDeviationId === null ? null : $this->deviations->find($finding->latestDeviationId);
-        $externalLinks = self::externalLinks($deviation, $route);
 
         return Response::html($this->view->render('findings/show', [
             'title' => $finding->title,
@@ -67,9 +62,8 @@ final class FindingController
             ],
             'finding' => $finding,
             'route' => $route,
-            'deviation' => $deviation,
-            'externalLinks' => $externalLinks,
-            'events' => $this->findings->events($finding->id),
+            'externalLinks' => self::externalLinks($finding, $route),
+            'events' => [],
             'actions' => FindingStateMachine::actionsFor($finding->state),
         ]));
     }
@@ -80,19 +74,8 @@ final class FindingController
         $id = (int) ($params['id'] ?? 0);
         $action = $request->postString('action') ?? '';
         $note = $request->postString('note') ?? '';
-        $ignoreUntil = null;
-        $rawUntil = $request->postString('ignore_until');
-        if ($rawUntil !== null && $rawUntil !== '') {
-            $parsed = DateTimeImmutable::createFromFormat('Y-m-d', $rawUntil, new DateTimeZone('UTC'));
-            if ($parsed === false) {
-                $this->flash->add('error', 'Ungültiges Ablaufdatum.');
-
-                return Response::redirect('/findings/' . $id);
-            }
-            $ignoreUntil = $parsed->setTime(23, 59, 59);
-        }
         try {
-            $this->service->transition($id, $action, $note, $ignoreUntil);
+            $this->service->transition($id, $action, $note);
             $this->flash->add('info', 'Die Meldung wurde aktualisiert.');
         } catch (InvalidTransition $e) {
             return Response::html($this->view->render('error', [
@@ -108,16 +91,16 @@ final class FindingController
     }
 
     /**
-     * @param ?\App\Repository\DeviationRecord $deviation
      * @param ?\App\Repository\RouteRecord $route
      * @return list<array{label:string,url:string}>
      */
-    private static function externalLinks(?\App\Repository\DeviationRecord $deviation, ?\App\Repository\RouteRecord $route): array
+    private static function externalLinks(\App\Repository\FindingRecord $finding, ?\App\Repository\RouteRecord $route): array
     {
-        if ($deviation === null) {
+        $points = Polyline::decode($finding->curGeometry !== '' ? $finding->curGeometry : $finding->refGeometry);
+        if ($points === []) {
             return [];
         }
-        $box = BoundingBox::fromJson($deviation->bbox);
+        $box = BoundingBox::fromPoints($points);
         $center = $box->center();
         $links = [
             ['label' => 'OSM-Karte', 'url' => LinkBuilder::osmMap($center)],

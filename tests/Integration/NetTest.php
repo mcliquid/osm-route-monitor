@@ -141,7 +141,7 @@ final class NetTest extends TestCase
         } catch (NetworkException) {
         }
 
-        self::assertSame(['requests' => 2, 'bytes' => 4, 'errors' => 1], $h->usage->totals('2027-01-15', 'brouter'));
+        self::assertSame(['requests' => 2, 'bytes' => 0, 'errors' => 1], $h->usage->totals('2027-01-15', 'brouter'));
         self::assertSame(1, $h->state->get('brouter')->consecutiveFailures);
     }
 

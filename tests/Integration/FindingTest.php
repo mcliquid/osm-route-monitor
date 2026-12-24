@@ -40,7 +40,7 @@ final class FindingTest extends TestCase
         self::assertTrue($result->ok(), $result->message);
         $h->drain(budgetS: 300, maxSlices: 300);
         $id = (int) $h->db->fetchValue(
-            "SELECT id FROM check_runs WHERE route_id = ? AND trigger IN ('manual','recheck') ORDER BY id DESC LIMIT 1",
+            "SELECT id FROM runs WHERE route_id = ? AND trigger IN ('manual','recheck') ORDER BY id DESC LIMIT 1",
             [$routeId],
         );
         self::assertGreaterThan(0, $id);
@@ -58,11 +58,8 @@ final class FindingTest extends TestCase
         $finding = $h->db->fetchOne('SELECT * FROM findings WHERE route_id = ?', [$routeId]);
         self::assertNotNull($finding);
         self::assertSame('open', $finding['state']);
-        $event = $h->db->fetchOne(
-            "SELECT * FROM finding_events WHERE finding_id = ? AND type = 'detected'",
-            [$finding['id']],
-        );
-        self::assertNotNull($event);
+        self::assertGreaterThan(0, $h->mailer->count());
+        self::assertNotNull($finding['last_reported_at']);
     }
 
     /** T-FIND-02 */
@@ -79,10 +76,7 @@ final class FindingTest extends TestCase
         $runId = $this->runCheck($h, $routeId);
 
         self::assertSame($findingsBefore, (int) $h->db->fetchValue('SELECT COUNT(*) FROM findings WHERE route_id = ?', [$routeId]));
-        self::assertNotNull($h->db->fetchOne(
-            "SELECT id FROM finding_events WHERE run_id = ? AND type = 'seen'",
-            [$runId],
-        ));
+        self::assertSame(0, (int) $h->db->fetchValue('SELECT mail_pending FROM findings WHERE route_id = ?', [$routeId]));
         self::assertSame($mailsBefore, $h->mailer->count());
     }
 
@@ -94,20 +88,18 @@ final class FindingTest extends TestCase
         $this->runCheck($h, $routeId);
 
         $findingId = (int) $h->db->fetchValue('SELECT id FROM findings WHERE route_id = ?', [$routeId]);
-        $devId = (int) $h->db->fetchValue('SELECT latest_deviation_id FROM findings WHERE id = ?', [$findingId]);
-        $h->findingsRepo->setNotifiedDeviation($findingId, $devId);
+        $h->findingsRepo->markMailed($findingId, Time::iso($h->clock->now()));
+        $lengthBefore = (float) $h->db->fetchValue('SELECT delta_length_m FROM findings WHERE id = ?', [$findingId]);
 
         $h->fake->reset();
         $h->fake->addDetour(1500.0, 2500.0, RouteHarness::detourNorth(1500.0, 2500.0, 900.0), 'highway=track', false);
         $h->fake->setDataVersion(new DataVersion('fp-v3', Time::parse('2027-01-12T00:00:00Z')));
         $h->fake->setProfileHash('profile-hash-v1');
         $h->clock->advance('+31 minutes');
-        $runId = $this->runCheck($h, $routeId);
+        $this->runCheck($h, $routeId);
 
-        self::assertNotNull($h->db->fetchOne(
-            "SELECT id FROM finding_events WHERE run_id = ? AND type = 'changed'",
-            [$runId],
-        ));
+        $lengthAfter = (float) $h->db->fetchValue('SELECT delta_length_m FROM findings WHERE id = ?', [$findingId]);
+        self::assertNotEqualsWithDelta($lengthBefore, $lengthAfter, 1.0);
     }
 
     /** T-FIND-04 */
@@ -125,10 +117,6 @@ final class FindingTest extends TestCase
 
         $finding = $h->db->fetchOne('SELECT * FROM findings WHERE route_id = ?', [$routeId]);
         self::assertSame('resolved', $finding['state'] ?? null);
-        self::assertNotNull($h->db->fetchOne(
-            "SELECT id FROM finding_events WHERE finding_id = ? AND type = 'resolved'",
-            [$finding['id']],
-        ));
     }
 
     /** T-FIND-05 */
@@ -142,7 +130,7 @@ final class FindingTest extends TestCase
         $this->runCheck($h, $routeId);
 
         $fake->reset();
-        $fake->addFailure(15000.0, 20000.0, ErrorClass::NETWORK, 'timeout', null);
+        $fake->addFailure(15000.0, 20000.0, ErrorClass::NETWORK, 'timeout');
         $fake->setDataVersion(new DataVersion('fp-b', Time::parse('2027-01-11T00:00:00Z')));
         $fake->setProfileHash('profile-hash-v1');
         $h->clock->advance('+31 minutes');
@@ -172,10 +160,7 @@ final class FindingTest extends TestCase
         $h->clock->advance('+10 days');
         $this->runCheck($h, $routeId);
         self::assertSame('open', $h->findingsRepo->find($findingId)?->state);
-        self::assertNotNull($h->db->fetchOne(
-            "SELECT id FROM finding_events WHERE finding_id = ? AND type = 'reopened'",
-            [$findingId],
-        ));
+        self::assertNotNull($h->findingsRepo->find($findingId)?->lastReportedAt);
         self::assertSame(1, (int) $h->db->fetchValue('SELECT COUNT(*) FROM findings WHERE route_id = ?', [$routeId]));
 
         $h->fake->reset();
@@ -184,8 +169,8 @@ final class FindingTest extends TestCase
         $h->clock->advance('+31 minutes');
         $this->runCheck($h, $routeId);
         $h->db->execute(
-            'UPDATE findings SET resolved_at = ? WHERE id = ?',
-            [Time::iso($h->clock->now()->modify('-70 days')), $findingId],
+            'UPDATE findings SET state = ?, updated_at = ? WHERE id = ?',
+            ['resolved', Time::iso($h->clock->now()->modify('-70 days')), $findingId],
         );
         $h->fake->addDetour(1500.0, 2500.0, RouteHarness::detourNorth(1500.0, 2500.0, 150.0), 'highway=track');
         $h->fake->setDataVersion(new DataVersion('fp-new', Time::parse('2027-04-01T00:00:00Z')));
@@ -208,7 +193,7 @@ final class FindingTest extends TestCase
                     && in_array($from, FindingStateMachine::USER[$action][0], true);
                 $cases["{$from}->{$action}"] = [$from, $action, $allowed, $allowed ? FindingStateMachine::USER[$action][1] : null];
             }
-            $cases["{$from}->recheck"] = [$from, 'recheck', $from !== 'superseded', $from];
+            $cases["{$from}->recheck"] = [$from, 'recheck', true, $from];
         }
 
         return $cases;
@@ -226,15 +211,14 @@ final class FindingTest extends TestCase
     }
 
     /** T-FIND-08 */
-    public function testAcceptedWithSignificantChangeReopens(): void
+    public function testIgnoredWithSignificantChangeReopens(): void
     {
         $h = $this->harnessWithDetour();
         $routeId = (int) $h->db->fetchValue('SELECT id FROM routes LIMIT 1');
         $this->runCheck($h, $routeId);
         $findingId = (int) $h->db->fetchValue('SELECT id FROM findings WHERE route_id = ?', [$routeId]);
-        $h->findings->transition($findingId, 'accept');
-        $devId = (int) $h->db->fetchValue('SELECT latest_deviation_id FROM findings WHERE id = ?', [$findingId]);
-        $h->findingsRepo->setNotifiedDeviation($findingId, $devId);
+        $h->findings->transition($findingId, 'ignore');
+        $h->findingsRepo->markMailed($findingId, Time::iso($h->clock->now()));
 
         $h->fake->reset();
         $h->fake->addDetour(1500.0, 2500.0, RouteHarness::detourNorth(1500.0, 2500.0, 900.0), 'highway=track', false);
@@ -247,15 +231,18 @@ final class FindingTest extends TestCase
     }
 
     /** T-FIND-09 */
-    public function testExpiredIgnoreReopens(): void
+    public function testSignificantChangeFromIgnoredReopens(): void
     {
         $h = $this->harnessWithDetour();
         $routeId = (int) $h->db->fetchValue('SELECT id FROM routes LIMIT 1');
         $this->runCheck($h, $routeId);
         $findingId = (int) $h->db->fetchValue('SELECT id FROM findings WHERE route_id = ?', [$routeId]);
-        $h->findings->transition($findingId, 'ignore', '', $h->clock->now()->modify('+1 day'));
-        $h->clock->advance('+2 days');
+        $h->findings->transition($findingId, 'ignore');
+        $h->findingsRepo->markMailed($findingId, Time::iso($h->clock->now()));
+        $h->fake->reset();
+        $h->fake->addDetour(1500.0, 2500.0, RouteHarness::detourNorth(1500.0, 2500.0, 900.0), 'highway=track', false);
         $h->fake->setDataVersion(new DataVersion('fp-ign', Time::parse('2027-01-18T00:00:00Z')));
+        $h->clock->advance('+31 minutes');
         $this->runCheck($h, $routeId);
         self::assertSame('open', $h->findingsRepo->find($findingId)?->state);
     }
@@ -268,27 +255,25 @@ final class FindingTest extends TestCase
         $ref = $h->references->current($routeId);
         self::assertNotNull($ref);
         $now = Time::iso($h->clock->now());
-        $runId = $h->runs->insert($routeId, $ref->id, $ref->waypointSetId, 'manual', $now);
+        $runId = $h->runs->insert($routeId, $ref->id, 'check', 'manual', $ref->waypointsJson, $now);
         $h->runs->finish($runId, 'completed', $now);
 
         $box = new BoundingBox(39.59, 2.89, 39.61, 2.91);
         $part = Polyline::encode(GeoFactory::line(100.0));
         $d = new Deviation('detour', 1000, 2000, 1000, 2100, 80.0, $part, $part, $box, [], [], severity: 'major', title: 'Offen');
-        $devOpen = $h->deviations->insert($runId, $d);
-        $openId = $h->findingsRepo->insert($routeId, $ref->id, 'detour', 'major', 'Offen', 1000, 2000, $runId, $devOpen, 'fp-open', $now);
+        $openId = $h->findingsRepo->insert($routeId, $ref->id, $d, $runId, $now, false);
 
         $d2 = new Deviation('detour', 3000, 4000, 3000, 4100, 80.0, $part, $part, $box, [], [], severity: 'major', title: 'Behoben');
-        $devRes = $h->deviations->insert($runId, $d2);
-        $resolvedId = $h->findingsRepo->insert($routeId, $ref->id, 'detour', 'major', 'Behoben', 3000, 4000, $runId, $devRes, 'fp-res', $now);
-        $h->findingsRepo->resolve($resolvedId, $runId, $now);
+        $resolvedId = $h->findingsRepo->insert($routeId, $ref->id, $d2, $runId, $now, false);
+        $h->findingsRepo->resolve($resolvedId, $runId, $now, false);
 
-        $h->setup->start($routeId, 'rebase');
+        $h->setup->start($routeId, 'auto');
         $h->drain(budgetS: 300, maxSlices: 300);
         $candidate = $h->references->latestCandidate($routeId);
         self::assertNotNull($candidate);
         RouteHarness::confirm($h, $routeId, $candidate->id);
 
-        self::assertSame('superseded', $h->findingsRepo->find($openId)?->state);
+        self::assertSame('resolved', $h->findingsRepo->find($openId)?->state);
         self::assertSame('resolved', $h->findingsRepo->find($resolvedId)?->state);
     }
 
@@ -300,8 +285,8 @@ final class FindingTest extends TestCase
         $ref = $h->references->current($routeId);
         self::assertNotNull($ref);
 
-        $runId = $h->runs->insert($routeId, $ref->id, $ref->waypointSetId, 'manual', Time::iso($h->clock->now()));
-        $h->runs->markStarted($runId, 'comparing', Time::iso($h->clock->now()));
+        $runId = $h->runs->insert($routeId, $ref->id, 'check', 'manual', $ref->waypointsJson, Time::iso($h->clock->now()));
+        $h->runs->markStarted($runId, 'running', Time::iso($h->clock->now()));
         $run = $h->runs->find($runId);
         self::assertNotNull($run);
 
@@ -309,16 +294,11 @@ final class FindingTest extends TestCase
         $part = Polyline::encode(GeoFactory::line(500.0));
         $d1 = new Deviation('detour', 1000, 2000, 1000, 2200, 100.0, $part, $part, $box, ['highway=secondary'], ['highway=track'], severity: 'major', title: 'A');
         $d2 = new Deviation('detour', 1500, 2500, 1500, 2700, 100.0, $part, $part, $box, ['highway=secondary'], ['highway=track'], severity: 'major', title: 'B');
-        $id1 = $h->deviations->insert($runId, $d1);
-        $id2 = $h->deviations->insert($runId, $d2);
 
-        $h->findings->ingestRun($run, $ref->id, [
-            ['id' => $id1, 'deviation' => $d1],
-            ['id' => $id2, 'deviation' => $d2],
-        ], [[0.0, 5000.0, true]], false, false);
+        $h->findings->ingestRun($run, $ref->id, [$d1, $d2], [[0.0, 5000.0, true]], false, false);
 
         $count = (int) $h->db->fetchValue('SELECT COUNT(*) FROM findings WHERE route_id = ?', [$routeId]);
-        self::assertSame(2, $count, 'poor overlap → second finding; first takes the better match');
+        self::assertSame(2, $count, 'poor overlap ? second finding; first takes the better match');
     }
 
     /** T-FIND-12 */
@@ -335,7 +315,7 @@ final class FindingTest extends TestCase
             [$routeId],
         ));
 
-        $fake->addFailure(0.0, 3000.0, ErrorClass::ROUTING_FAILURE, 'not mapped', null);
+        $fake->addFailure(0.0, 3000.0, ErrorClass::ROUTING_FAILURE, 'not mapped');
         $fake->setDataVersion(new DataVersion('fp-rf2', Time::parse('2027-01-11T00:00:00Z')));
         $h->clock->advance('+31 minutes');
         $this->runCheck($h, $routeId);
@@ -353,13 +333,13 @@ final class FindingTest extends TestCase
         $fake = RouteHarness::fakeForLine(3000.0);
         $h = new JobHarness(fake: $fake, configExtra: ['net' => ['max_attempts' => 1]]);
         $routeId = RouteHarness::activeRoute($h);
-        $fake->addFailure(0.0, 3000.0, ErrorClass::NETWORK, '500', null);
+        $fake->addFailure(0.0, 3000.0, ErrorClass::NETWORK, '500');
         $fake->setDataVersion(new DataVersion('fp-tech', Time::parse('2027-01-10T00:00:00Z')));
         $this->runCheck($h, $routeId);
 
         self::assertSame(0, (int) $h->db->fetchValue('SELECT COUNT(*) FROM findings WHERE route_id = ?', [$routeId]));
-        self::assertSame('failed_technical', $h->db->fetchValue(
-            "SELECT status FROM check_runs WHERE route_id = ? AND trigger = 'manual' ORDER BY id DESC LIMIT 1",
+        self::assertSame('failed', $h->db->fetchValue(
+            "SELECT status FROM runs WHERE route_id = ? AND trigger = 'manual' ORDER BY id DESC LIMIT 1",
             [$routeId],
         ));
     }

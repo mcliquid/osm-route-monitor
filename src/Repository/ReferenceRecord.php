@@ -7,6 +7,7 @@ namespace App\Repository;
 use App\Geo\LatLon;
 use App\Geo\Polyline;
 use App\Planning\Chunk;
+use App\Planning\WaypointPlan;
 use App\Routing\WaySegment;
 
 /**
@@ -23,7 +24,7 @@ final class ReferenceRecord
     public function __construct(
         public readonly int $id,
         public readonly int $routeId,
-        public readonly int $waypointSetId,
+        public readonly string $waypointsJson,
         public readonly string $status,
         public readonly string $geometry,
         public readonly float $lengthM,
@@ -34,8 +35,6 @@ final class ReferenceRecord
         public readonly string $engineVersion,
         public readonly string $profile,
         public readonly ?string $profileHash,
-        public readonly ?string $dataTimestamp,
-        public readonly ?string $dataFingerprint,
         public readonly ?int $createdRunId,
         public readonly string $createdAt,
         public readonly ?string $confirmedAt,
@@ -48,7 +47,7 @@ final class ReferenceRecord
         return new self(
             Row::int($row, 'id'),
             Row::int($row, 'route_id'),
-            Row::int($row, 'waypoint_set_id'),
+            Row::string($row, 'waypoints'),
             Row::string($row, 'status'),
             Row::string($row, 'geometry'),
             Row::float($row, 'length_m'),
@@ -59,12 +58,15 @@ final class ReferenceRecord
             Row::string($row, 'engine_version'),
             Row::string($row, 'profile'),
             Row::nullableString($row, 'profile_hash'),
-            Row::nullableString($row, 'data_timestamp'),
-            Row::nullableString($row, 'data_fingerprint'),
             Row::nullableInt($row, 'created_run_id'),
             Row::string($row, 'created_at'),
             Row::nullableString($row, 'confirmed_at'),
         );
+    }
+
+    public function plan(): WaypointPlan
+    {
+        return WaypointPlan::fromJson($this->waypointsJson);
     }
 
     /** @return list<LatLon> */

@@ -4,11 +4,10 @@ declare(strict_types=1);
 
 namespace App\Repository;
 
+use App\Compare\Deviation;
 use App\Db\Database;
 
-/**
- * Findings and their history (tables findings, finding_events). Events are never deleted.
- */
+/** Findings (table findings). */
 final class FindingRepository
 {
     public function __construct(private readonly Database $db)
@@ -25,63 +24,84 @@ final class FindingRepository
     public function insert(
         int $routeId,
         int $referenceId,
-        string $kind,
-        string $severity,
-        string $title,
-        float $refFromM,
-        float $refToM,
+        Deviation $deviation,
         int $runId,
-        int $deviationId,
-        string $fingerprint,
         string $nowIso,
+        bool $mailPending,
     ): int {
         $this->db->execute(
-            "INSERT INTO findings (route_id, reference_id, kind, state, severity, title, ref_from_m, ref_to_m, first_run_id,
-                last_seen_run_id, latest_deviation_id, fingerprint, created_at, updated_at)
-             VALUES (?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            [$routeId, $referenceId, $kind, $severity, $title, round($refFromM, 1), round($refToM, 1), $runId, $runId, $deviationId, $fingerprint, $nowIso, $nowIso],
+            "INSERT INTO findings (route_id, reference_id, kind, state, severity, title, ref_from_m, ref_to_m,
+                ref_geometry, cur_geometry, delta_length_m, max_distance_m, fingerprint, mail_pending,
+                first_run_id, last_seen_run_id, created_at, updated_at)
+             VALUES (?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                $routeId,
+                $referenceId,
+                $deviation->kind,
+                $deviation->severity,
+                $deviation->title,
+                round($deviation->refFromM, 1),
+                round($deviation->refToM, 1),
+                $deviation->refPart,
+                $deviation->curPart,
+                round($deviation->deltaLengthM(), 1),
+                round($deviation->maxDistanceM, 1),
+                $deviation->fingerprint(),
+                $mailPending ? 1 : 0,
+                $runId,
+                $runId,
+                $nowIso,
+                $nowIso,
+            ],
         );
 
         return $this->db->lastInsertId();
     }
 
     /**
-     * Matching candidates (SPECIFICATION section 7.1): same route and reference, state open/accepted/ignored/osm_error,
-     * or resolved not before $resolvedSinceIso.
-     *
      * @return list<FindingRecord>
      */
     public function matchCandidates(int $routeId, int $referenceId, string $resolvedSinceIso): array
     {
         return $this->records(
             "SELECT * FROM findings WHERE route_id = ? AND reference_id = ?
-               AND (state IN ('open','accepted','ignored','osm_error') OR (state = 'resolved' AND resolved_at >= ?))
+               AND (state IN ('open','ignored') OR (state = 'resolved' AND updated_at >= ?))
              ORDER BY id",
             [$routeId, $referenceId, $resolvedSinceIso],
         );
     }
 
-    /** New observation of the finding: interval, kind, severity and title follow the latest deviation. */
     public function observe(
-        int $id,
-        string $kind,
-        string $severity,
-        string $title,
-        float $refFromM,
-        float $refToM,
+        FindingRecord $finding,
+        Deviation $deviation,
         int $runId,
-        int $deviationId,
-        string $fingerprint,
         string $nowIso,
+        bool $mailPending,
     ): void {
         $this->db->execute(
-            'UPDATE findings SET kind = ?, severity = ?, title = ?, ref_from_m = ?, ref_to_m = ?, last_seen_run_id = ?,
-                latest_deviation_id = ?, fingerprint = ?, updated_at = ? WHERE id = ?',
-            [$kind, $severity, $title, round($refFromM, 1), round($refToM, 1), $runId, $deviationId, $fingerprint, $nowIso, $id],
+            'UPDATE findings SET kind = ?, severity = ?, title = ?, ref_from_m = ?, ref_to_m = ?,
+                ref_geometry = ?, cur_geometry = ?, delta_length_m = ?, max_distance_m = ?, fingerprint = ?,
+                last_seen_run_id = ?, mail_pending = CASE WHEN ? = 1 THEN 1 ELSE mail_pending END, updated_at = ?
+             WHERE id = ?',
+            [
+                $deviation->kind,
+                $deviation->severity,
+                $deviation->title,
+                round($deviation->refFromM, 1),
+                round($deviation->refToM, 1),
+                $deviation->refPart,
+                $deviation->curPart,
+                round($deviation->deltaLengthM(), 1),
+                round($deviation->maxDistanceM, 1),
+                $deviation->fingerprint(),
+                $runId,
+                $mailPending ? 1 : 0,
+                $nowIso,
+                $finding->id,
+            ],
         );
     }
 
-    /** Only the last-seen run moves; deviation and attribution snapshot stay for display (AUDIT-017). */
     public function touchSeen(int $id, int $runId, string $nowIso): void
     {
         $this->db->execute(
@@ -90,41 +110,67 @@ final class FindingRepository
         );
     }
 
-    public function setState(int $id, string $state, string $nowIso, ?string $ignoreUntil = null): void
+    public function setState(int $id, string $state, string $nowIso): void
     {
         $this->db->execute(
-            'UPDATE findings SET state = ?, ignore_until = ?, resolved_run_id = NULL, resolved_at = NULL, updated_at = ? WHERE id = ?',
-            [$state, $ignoreUntil, $nowIso, $id],
+            'UPDATE findings SET state = ?, resolved_run_id = NULL, updated_at = ? WHERE id = ?',
+            [$state, $nowIso, $id],
         );
     }
 
-    public function resolve(int $id, int $runId, string $nowIso): void
+    public function setNote(int $id, string $note, string $nowIso): void
     {
         $this->db->execute(
-            "UPDATE findings SET state = 'resolved', resolved_run_id = ?, resolved_at = ?, ignore_until = NULL, updated_at = ? WHERE id = ?",
-            [$runId, $nowIso, $nowIso, $id],
+            'UPDATE findings SET note = ?, updated_at = ? WHERE id = ?',
+            [mb_substr($note, 0, 2000), $nowIso, $id],
         );
     }
 
-    public function setNotifiedDeviation(int $id, int $deviationId): void
+    public function resolve(int $id, ?int $runId, string $nowIso, bool $mailPending): void
     {
-        $this->db->execute('UPDATE findings SET notified_deviation_id = ? WHERE id = ?', [$deviationId, $id]);
+        $this->db->execute(
+            "UPDATE findings SET state = 'resolved', resolved_run_id = ?, mail_pending = ?, updated_at = ? WHERE id = ?",
+            [$runId, $mailPending ? 1 : 0, $nowIso, $id],
+        );
     }
 
-    public function setLikelyCause(int $id, string $cause): void
+    /** @return list<int> */
+    public function runIdsWithPendingMail(int $limit = 20): array
     {
-        $this->db->execute('UPDATE findings SET likely_cause = ? WHERE id = ?', [$cause, $id]);
+        $ids = [];
+        foreach ($this->db->fetchAll(
+            'SELECT DISTINCT last_seen_run_id AS run_id FROM findings WHERE mail_pending = 1 ORDER BY last_seen_run_id LIMIT ' . max(1, $limit),
+        ) as $row) {
+            $ids[] = Row::int($row, 'run_id');
+        }
+
+        return $ids;
+    }
+
+    /** @return list<FindingRecord> */
+    public function mailPendingForRun(int $runId): array
+    {
+        return $this->records(
+            'SELECT * FROM findings WHERE mail_pending = 1 AND last_seen_run_id = ? ORDER BY id',
+            [$runId],
+        );
+    }
+
+    public function markMailed(int $id, string $nowIso): void
+    {
+        $this->db->execute(
+            'UPDATE findings SET mail_pending = 0, last_reported_at = ?, updated_at = ? WHERE id = ?',
+            [$nowIso, $nowIso, $id],
+        );
     }
 
     /**
-     * Findings of the route that belong to another reference and are neither resolved nor superseded.
-     *
      * @return list<FindingRecord>
      */
     public function supersedable(int $routeId, int $newReferenceId): array
     {
         return $this->records(
-            "SELECT * FROM findings WHERE route_id = ? AND reference_id <> ? AND state NOT IN ('resolved','superseded') ORDER BY id",
+            "SELECT * FROM findings WHERE route_id = ? AND reference_id <> ? AND state IN ('open','ignored') ORDER BY id",
             [$routeId, $newReferenceId],
         );
     }
@@ -162,12 +208,12 @@ final class FindingRepository
         );
     }
 
-    /** @return array<int,array{major:int,minor:int}> open findings (open, osm_error) per route */
+    /** @return array<int,array{major:int,minor:int}> open findings per route */
     public function openCounts(): array
     {
         $counts = [];
         $rows = $this->db->fetchAll(
-            "SELECT route_id, severity, COUNT(*) AS n FROM findings WHERE state IN ('open','osm_error') GROUP BY route_id, severity",
+            "SELECT route_id, severity, COUNT(*) AS n FROM findings WHERE state = 'open' GROUP BY route_id, severity",
         );
         foreach ($rows as $row) {
             $route = Row::int($row, 'route_id');
@@ -176,87 +222,6 @@ final class FindingRepository
         }
 
         return $counts;
-    }
-
-    /** @param array<array-key,mixed>|null $data */
-    public function addEvent(
-        int $findingId,
-        string $at,
-        string $type,
-        ?string $fromState,
-        ?string $toState,
-        string $actor,
-        ?int $runId,
-        string $note = '',
-        ?array $data = null,
-    ): int {
-        $this->db->execute(
-            'INSERT INTO finding_events (finding_id, at, type, from_state, to_state, actor, run_id, note, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-            [$findingId, $at, $type, $fromState, $toState, $actor, $runId, mb_substr($note, 0, 2000), $data === null ? null : Row::encode($data)],
-        );
-
-        return $this->db->lastInsertId();
-    }
-
-    public function hasEvent(int $findingId, int $runId, string $type): bool
-    {
-        return $this->db->fetchValue(
-            'SELECT 1 FROM finding_events WHERE finding_id = ? AND run_id = ? AND type = ? LIMIT 1',
-            [$findingId, $runId, $type],
-        ) !== null;
-    }
-
-    /** @return list<FindingEventRecord> chronological */
-    public function events(int $findingId): array
-    {
-        return array_map(
-            static fn (array $row): FindingEventRecord => FindingEventRecord::fromRow($row),
-            $this->db->fetchAll('SELECT * FROM finding_events WHERE finding_id = ? ORDER BY at, id', [$findingId]),
-        );
-    }
-
-    /** @return list<FindingEventRecord> */
-    public function eventsForRun(int $runId): array
-    {
-        return array_map(
-            static fn (array $row): FindingEventRecord => FindingEventRecord::fromRow($row),
-            $this->db->fetchAll('SELECT * FROM finding_events WHERE run_id = ? ORDER BY id', [$runId]),
-        );
-    }
-
-    /**
-     * Newest feed events (SPECIFICATION section 12.2) with the finding and its route name.
-     *
-     * @param list<string> $types
-     * @return list<array{event:FindingEventRecord,finding:FindingRecord,route_name:string}>
-     */
-    public function feedEvents(array $types, bool $includeGeometryShift, int $limit): array
-    {
-        $placeholders = implode(',', array_fill(0, count($types), '?'));
-        $rows = $this->db->fetchAll(
-            'SELECT e.id AS e_id, e.finding_id AS e_finding_id, e.at AS e_at, e.type AS e_type, e.from_state AS e_from_state,
-                    e.to_state AS e_to_state, e.actor AS e_actor, e.run_id AS e_run_id, e.note AS e_note, e.data AS e_data,
-                    f.*, r.name AS route_name
-             FROM finding_events e JOIN findings f ON f.id = e.finding_id JOIN routes r ON r.id = f.route_id
-             WHERE e.type IN (' . $placeholders . ')' . ($includeGeometryShift ? '' : " AND f.kind <> 'geometry_shift'") . '
-             ORDER BY e.id DESC LIMIT ' . max(1, $limit),
-            $types,
-        );
-
-        $out = [];
-        foreach ($rows as $row) {
-            $event = [];
-            foreach (['id', 'finding_id', 'at', 'type', 'from_state', 'to_state', 'actor', 'run_id', 'note', 'data'] as $key) {
-                $event[$key] = $row['e_' . $key] ?? null;
-            }
-            $out[] = [
-                'event' => FindingEventRecord::fromRow($event),
-                'finding' => FindingRecord::fromRow($row),
-                'route_name' => Row::string($row, 'route_name'),
-            ];
-        }
-
-        return $out;
     }
 
     /**
@@ -276,7 +241,7 @@ final class FindingRepository
      * @param array<int|string,scalar|null> $params
      * @return list<FindingRecord>
      */
-    private function records(string $sql, array $params): array
+    private function records(string $sql, array $params = []): array
     {
         return array_map(static fn (array $row): FindingRecord => FindingRecord::fromRow($row), $this->db->fetchAll($sql, $params));
     }

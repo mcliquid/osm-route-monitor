@@ -6,13 +6,12 @@ namespace App\Notify;
 
 use App\App\Config;
 use App\Compare\DeviationClassifier;
-use App\Repository\DeviationRepository;
-use App\Repository\FindingEventRecord;
 use App\Repository\FindingRecord;
 use App\Repository\FindingRepository;
-use App\Repository\NotificationRepository;
+use App\Repository\MetaRepository;
 use App\Repository\RouteRepository;
 use App\Repository\RunRepository;
+use App\Repository\Row;
 use App\Support\Clock;
 use App\Support\Format;
 use App\Support\Logger;
@@ -21,7 +20,7 @@ use DateTimeZone;
 use Throwable;
 
 /**
- * Mail outbox (SPECIFICATION section 12.1): one summary mail per run, technical alerts at most once per type and 24 h.
+ * Mails driven by findings.mail_pending (Block B).
  */
 final class Notifier
 {
@@ -33,14 +32,11 @@ final class Notifier
         'limit_reached' => 'Tageslimit erreicht',
     ];
 
-    private const KIND_LABELS = ['new' => 'NEU', 'changed' => 'GEÄNDERT', 'resolved' => 'BEHOBEN'];
-
     public function __construct(
         private readonly Config $config,
         private readonly Clock $clock,
-        private readonly NotificationRepository $notifications,
+        private readonly MetaRepository $meta,
         private readonly FindingRepository $findings,
-        private readonly DeviationRepository $deviations,
         private readonly RouteRepository $routes,
         private readonly RunRepository $runs,
         private readonly Mailer $mailer,
@@ -48,55 +44,122 @@ final class Notifier
     ) {
     }
 
-    /**
-     * Queues the summary mail of a finished run if it has mail-worthy events. Idempotent.
-     *
-     * @return int|null id of the queued notification
-     */
+    /** Idempotent: findings for the run should already carry mail_pending from ingest. */
     public function queueForRun(int $runId): ?int
     {
+        $pending = $this->findings->mailPendingForRun($runId);
+
+        return $pending === [] ? null : $runId;
+    }
+
+    public function queueTechnicalAlert(string $type, string $text): bool
+    {
+        $now = $this->clock->now();
+        $key = 'alert.' . $type . '.last';
+        $last = $this->meta->get($key);
+        if ($last !== null && Time::parse($last) > $now->modify('-24 hours')) {
+            return false;
+        }
+        $label = self::ALERT_LABELS[$type] ?? $type;
+        $body = $text . "\n\nZeitpunkt: " . (new Format($this->config->string('app.timezone_display')))->dateTime(Time::iso($now))
+            . "\nÜbersicht: " . $this->url('/')
+            . "\n\nDiese Mail wird je Hinweisart höchstens einmal in 24 Stunden versendet.\n\n-- \nOSM Route Monitor (automatisch erzeugt)\n";
+        $subject = '[OSM Route Monitor] Technischer Hinweis: ' . $label;
+        $queued = $this->enqueueMail(null, $subject, $body);
+        if ($queued) {
+            $this->meta->set($key, Time::iso($now));
+            $this->logger->warning('technical alert queued', ['type' => $type]);
+        }
+
+        return $queued;
+    }
+
+    public function flush(int $max = 5): int
+    {
+        $now = $this->clock->now();
+        $today = $now->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d');
+        $sentToday = (int) ($this->meta->get('mail.sent.' . $today) ?? '0');
+        $limit = $this->config->int('limits.mail_per_day');
+        $enabled = $this->config->bool('mail.enabled');
+        $sent = 0;
+
+        foreach ($this->findings->runIdsWithPendingMail($max) as $runId) {
+            if (!$enabled) {
+                $this->recordSuppressed($runId);
+                continue;
+            }
+            if ($sentToday >= $limit) {
+                $this->recordSuppressed($runId);
+                $this->logger->warning('mail suppressed: daily limit reached', ['run' => $runId]);
+                continue;
+            }
+            if ($this->sendRunSummary($runId)) {
+                $sentToday++;
+                $sent++;
+                $this->meta->set('mail.sent.' . $today, (string) $sentToday);
+            }
+        }
+
+        $this->flushTechnicalQueue($max - $sent, $sentToday, $limit, $enabled);
+
+        return $sent;
+    }
+
+    public function recentlySuppressed(): int
+    {
+        $raw = $this->meta->get('mail.suppressed_log');
+        if ($raw === null || $raw === '') {
+            return 0;
+        }
+        $cutoff = $this->clock->now()->modify('-7 days');
+        $count = 0;
+        $decoded = json_decode($raw, true);
+        foreach (is_array($decoded) ? $decoded : [] as $at) {
+            if (is_string($at) && Time::parse($at) >= $cutoff) {
+                $count++;
+            }
+        }
+
+        return $count;
+    }
+
+    private function sendRunSummary(int $runId): bool
+    {
         $run = $this->runs->find($runId);
-        if ($run === null || $run->isSetup() || $this->notifications->existsForRun($runId)) {
-            return null;
+        if ($run === null || $run->isSetup()) {
+            return false;
+        }
+        $findings = $this->findings->mailPendingForRun($runId);
+        if ($findings === []) {
+            return false;
         }
         $route = $this->routes->find($run->routeId);
         if ($route === null) {
-            return null;
+            return false;
         }
 
-        $items = [];
-        foreach ($this->findings->eventsForRun($runId) as $event) {
-            $finding = $this->findings->find($event->findingId);
-            if ($finding === null) {
-                continue;
-            }
-            $category = self::category($event);
-            if ($category !== null && $this->isMailWorthy($event, $finding)) {
-                $items[$finding->id] = ['category' => $category, 'event' => $event, 'finding' => $finding];
-            }
-        }
-        if ($items === []) {
-            return null;
-        }
-
-        $counts = ['new' => 0, 'changed' => 0, 'resolved' => 0];
-        $notified = [];
+        $new = 0;
+        $changed = 0;
+        $resolved = 0;
         $blocks = [];
-        foreach ($items as $findingId => $item) {
-            $counts[$item['category']]++;
-            $deviationId = self::deviationId($item['event']);
-            if ($item['category'] !== 'resolved' && $deviationId !== null) {
-                $notified[(string) $findingId] = $deviationId;
+        foreach ($findings as $i => $finding) {
+            $category = $this->category($finding);
+            if ($category === 'new') {
+                $new++;
+            } elseif ($category === 'changed') {
+                $changed++;
+            } else {
+                $resolved++;
             }
-            $blocks[] = $this->findingBlock(count($blocks) + 1, $item['category'], $item['finding'], $deviationId);
+            $blocks[] = $this->findingBlock($i + 1, $category, $finding);
         }
 
         $subject = sprintf(
             '[OSM Route Monitor] %s: %d neue, %d geänderte, %d behobene Abweichungen',
             self::oneLine($route->name),
-            $counts['new'],
-            $counts['changed'],
-            $counts['resolved'],
+            $new,
+            $changed,
+            $resolved,
         );
         $format = new Format($this->config->string('app.timezone_display'));
         $lines = [
@@ -112,82 +175,126 @@ final class Notifier
         }
         $body = implode("\n", $lines) . "\n\n" . implode("\n\n", $blocks) . "\n\n-- \nOSM Route Monitor (automatisch erzeugt)\n";
 
-        return $this->notifications->insert($runId, 'run_summary', null, $subject, $body, ['findings' => $notified], Time::iso($this->clock->now()));
-    }
+        $retryKey = 'mail.retry.' . $runId;
+        $attempts = (int) ($this->meta->get($retryKey . '.attempts') ?? '0') + 1;
+        try {
+            $ok = $this->mailer->send(
+                self::oneLine($this->config->string('mail.to')),
+                mb_encode_mimeheader(self::oneLine($subject), 'UTF-8', 'B', "\r\n"),
+                $body,
+                $this->headers(),
+            );
+        } catch (Throwable $e) {
+            $this->logger->exception('mail failed', $e, ['run' => $runId]);
+            $ok = false;
+        }
+        if (!$ok) {
+            $this->meta->set($retryKey . '.attempts', (string) $attempts);
+            $this->meta->set($retryKey . '.last_error', 'mail() lieferte false');
 
-    /** @return bool true if a new alert mail was queued (at most one per type and 24 hours) */
-    public function queueTechnicalAlert(string $type, string $text): bool
-    {
-        $now = $this->clock->now();
-        if ($this->notifications->alertSince($type, Time::iso($now->modify('-24 hours')))) {
             return false;
         }
-        $label = self::ALERT_LABELS[$type] ?? $type;
-        $body = $text . "\n\nZeitpunkt: " . (new Format($this->config->string('app.timezone_display')))->dateTime(Time::iso($now))
-            . "\nÜbersicht: " . $this->url('/')
-            . "\n\nDiese Mail wird je Hinweisart höchstens einmal in 24 Stunden versendet.\n\n-- \nOSM Route Monitor (automatisch erzeugt)\n";
-        $this->notifications->insert(null, 'technical_alert', $type, '[OSM Route Monitor] Technischer Hinweis: ' . $label, $body, [], Time::iso($now));
-        $this->logger->warning('technical alert queued', ['type' => $type]);
+
+        $nowIso = Time::iso($this->clock->now());
+        foreach ($findings as $finding) {
+            $this->findings->markMailed($finding->id, $nowIso);
+        }
+        $this->meta->delete($retryKey . '.attempts');
+        $this->meta->delete($retryKey . '.last_error');
 
         return true;
     }
 
-    /** Sends up to $max queued mails (pending, or failed with attempts left). @return int mails sent */
-    public function flush(int $max = 5): int
+    private function enqueueMail(?int $runId, string $subject, string $body): bool
     {
-        $now = $this->clock->now();
-        $today = $now->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d');
-        $sentToday = $this->notifications->sentOn($today);
-        $limit = $this->config->int('limits.mail_per_day');
-        $enabled = $this->config->bool('mail.enabled');
-        $sent = 0;
+        $queue = $this->meta->get('mail.technical_queue');
+        $decoded = $queue === null ? [] : json_decode($queue, true);
+        $items = is_array($decoded) ? $decoded : [];
+        $items[] = ['run_id' => $runId, 'subject' => $subject, 'body' => $body, 'attempts' => 0];
+        $this->meta->set('mail.technical_queue', Row::encode($items));
 
-        foreach ($this->notifications->sendable($max) as $mail) {
-            if (!$enabled) {
-                $this->notifications->markSuppressed($mail->id);
+        return true;
+    }
+
+    private function flushTechnicalQueue(int $max, int $sentToday, int $limit, bool $enabled): void
+    {
+        if ($max <= 0) {
+            return;
+        }
+        $raw = $this->meta->get('mail.technical_queue');
+        if ($raw === null || $raw === '') {
+            return;
+        }
+        $decoded = json_decode($raw, true);
+        $items = is_array($decoded) ? $decoded : [];
+        $remaining = [];
+        $sent = 0;
+        foreach ($items as $item) {
+            if (!is_array($item) || $sent >= $max) {
+                $remaining[] = $item;
                 continue;
             }
-            if ($sentToday >= $limit) {
-                $this->notifications->markSuppressed($mail->id);
-                $this->logger->warning('mail suppressed: daily limit reached', ['notification' => $mail->id]);
+            if (!$enabled || $sentToday >= $limit) {
+                $remaining[] = $item;
                 continue;
             }
-            $attempts = $mail->attempts + 1;
+            $subject = is_string($item['subject'] ?? null) ? $item['subject'] : '';
+            $body = is_string($item['body'] ?? null) ? $item['body'] : '';
             try {
                 $ok = $this->mailer->send(
                     self::oneLine($this->config->string('mail.to')),
-                    mb_encode_mimeheader(self::oneLine($mail->subject), 'UTF-8', 'B', "\r\n"),
-                    $mail->body,
+                    mb_encode_mimeheader(self::oneLine($subject), 'UTF-8', 'B', "\r\n"),
+                    $body,
                     $this->headers(),
                 );
             } catch (Throwable $e) {
-                $this->logger->exception('mail failed', $e, ['notification' => $mail->id]);
+                $this->logger->exception('technical mail failed', $e);
                 $ok = false;
             }
-            if (!$ok) {
-                $this->notifications->markFailed($mail->id, $attempts, 'mail() lieferte false');
-                continue;
-            }
-            $nowIso = Time::iso($this->clock->now());
-            $this->notifications->markSent($mail->id, $attempts, $nowIso);
-            $sentToday++;
-            $sent++;
-            $findings = $mail->data['findings'] ?? [];
-            foreach (is_array($findings) ? $findings : [] as $findingId => $deviationId) {
-                if (is_numeric($findingId) && is_int($deviationId)) {
-                    $this->findings->setNotifiedDeviation((int) $findingId, $deviationId);
-                    $this->findings->addEvent((int) $findingId, $nowIso, 'notified', null, null, 'system', $mail->runId);
-                }
+            if ($ok) {
+                $sent++;
+                $sentToday++;
+                $this->meta->set('mail.sent.' . $this->clock->now()->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d'), (string) $sentToday);
+            } else {
+                $remaining[] = $item;
             }
         }
-
-        return $sent;
+        $this->meta->set('mail.technical_queue', Row::encode($remaining));
     }
 
-    /** Mails suppressed by the daily limit in the last 7 days (dashboard hint, T-NOTIFY-04). */
-    public function recentlySuppressed(): int
+    private function recordSuppressed(int $runId): void
     {
-        return $this->notifications->suppressedSince(Time::iso($this->clock->now()->modify('-7 days')));
+        unset($runId);
+        $log = $this->meta->get('mail.suppressed_log');
+        $decoded = $log === null ? [] : json_decode($log, true);
+        $items = is_array($decoded) ? $decoded : [];
+        $items[] = Time::iso($this->clock->now());
+        $this->meta->set('mail.suppressed_log', Row::encode($items));
+    }
+
+    private function category(FindingRecord $finding): string
+    {
+        if ($finding->state === 'resolved') {
+            return 'resolved';
+        }
+        if ($finding->lastReportedAt === null) {
+            return 'new';
+        }
+
+        return 'changed';
+    }
+
+    private function findingBlock(int $number, string $category, FindingRecord $finding): string
+    {
+        $labels = ['new' => 'NEU', 'changed' => 'GEÄNDERT', 'resolved' => 'BEHOBEN'];
+        $lines = [sprintf('%d) [%s] %s', $number, $labels[$category] ?? $category, self::oneLine($finding->title))];
+        $lines[] = '   Bereich: ' . DeviationClassifier::kmRange($finding->refFromM, $finding->refToM);
+        if ($category !== 'resolved' && $finding->kind !== 'routing_failure') {
+            $lines[] = '   Δ Länge: ' . DeviationClassifier::signedLength($finding->deltaLengthM);
+        }
+        $lines[] = '   Meldung: ' . $this->url('/findings/' . $finding->id);
+
+        return implode("\n", $lines);
     }
 
     /** @return array<string,string> */
@@ -202,56 +309,6 @@ final class Notifier
         ];
     }
 
-    /** new / changed / resolved, or null if the event never produces mail. */
-    private static function category(FindingEventRecord $event): ?string
-    {
-        return match ($event->type) {
-            'detected', 'reopened' => 'new',
-            'changed' => 'changed',
-            'state_changed' => $event->actor === 'system' && $event->toState === 'open' ? 'changed' : null,
-            'resolved' => in_array($event->fromState, ['open', 'osm_error'], true) ? 'resolved' : null,
-            default => null,
-        };
-    }
-
-    private function isMailWorthy(FindingEventRecord $event, FindingRecord $finding): bool
-    {
-        $kind = is_string($event->data['kind'] ?? null) ? $event->data['kind'] : $finding->kind;
-        $severity = is_string($event->data['severity'] ?? null) ? $event->data['severity'] : $finding->severity;
-        if ($event->type === 'resolved' && !$this->config->bool('mail.notify_resolved')) {
-            return false;
-        }
-        if ($kind === 'geometry_shift' && !$this->config->bool('mail.notify_geometry_shift')) {
-            return false;
-        }
-
-        return $severity === 'major' || $this->config->bool('mail.notify_minor');
-    }
-
-    private static function deviationId(FindingEventRecord $event): ?int
-    {
-        $id = $event->data['deviation_id'] ?? null;
-
-        return is_int($id) ? $id : null;
-    }
-
-    private function findingBlock(int $number, string $category, FindingRecord $finding, ?int $deviationId): string
-    {
-        $lines = [sprintf('%d) [%s] %s', $number, self::KIND_LABELS[$category], self::oneLine($finding->title))];
-        $lines[] = '   Bereich: ' . DeviationClassifier::kmRange($finding->refFromM, $finding->refToM);
-        $deviation = $deviationId === null ? null : $this->deviations->find($deviationId);
-        if ($deviation !== null && $category !== 'resolved') {
-            if ($deviation->kind !== 'routing_failure') {
-                $lines[] = '   Δ Länge: ' . DeviationClassifier::signedLength($deviation->deltaLengthM);
-            }
-            $lines[] = '   Wege vorher: ' . ($deviation->refWaytags === [] ? '–' : implode(' | ', $deviation->refWaytags));
-            $lines[] = '   Wege jetzt: ' . ($deviation->curWaytags === [] ? '–' : implode(' | ', $deviation->curWaytags));
-        }
-        $lines[] = '   Meldung: ' . $this->url('/findings/' . $finding->id);
-
-        return implode("\n", $lines);
-    }
-
     private function url(string $path): string
     {
         return rtrim($this->config->string('app.base_url'), '/') . $path;
@@ -261,5 +318,4 @@ final class Notifier
     {
         return trim((string) preg_replace('/[\r\n\t\x00]+/', ' ', $value));
     }
-
 }

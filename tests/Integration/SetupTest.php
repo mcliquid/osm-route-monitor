@@ -33,7 +33,6 @@ final class SetupTest extends TestCase
         self::assertNotNull($candidate->engineVersion);
         self::assertSame('fastbike', $candidate->profile);
         self::assertSame('profile-hash-v1', $candidate->profileHash);
-        self::assertSame('fp-v1', $candidate->dataFingerprint);
         self::assertSame('awaiting_confirmation', $h->routes->find($routeId)?->status);
 
         $run = $h->runs->latestSetup($routeId);
@@ -63,7 +62,7 @@ final class SetupTest extends TestCase
         RouteHarness::confirm($h, $routeId, $first);
 
         // Second setup + confirm to exercise supersede.
-        $h->setup->start($routeId, 'rebase');
+        $h->setup->start($routeId, 'auto');
         $h->drain(budgetS: 300, maxSlices: 300);
         $second = $h->references->latestCandidate($routeId);
         self::assertNotNull($second);
@@ -75,7 +74,7 @@ final class SetupTest extends TestCase
         $route = $h->routes->find($routeId);
         self::assertNotNull($route);
         self::assertSame('active', $route->status);
-        self::assertSame($second->id, $route->currentReferenceId);
+        self::assertSame($second->id, $route->referenceId);
         self::assertNotNull($route->nextCheckAt);
         $next = Time::parse($route->nextCheckAt);
         $min = $h->clock->now()->modify('+7 days');
@@ -85,7 +84,7 @@ final class SetupTest extends TestCase
     }
 
     /** T-SETUP-04 */
-    public function testManualWaypointEditReusesUnchangedChunks(): void
+    public function testManualWaypointEditStartsFreshRouting(): void
     {
         $h = new JobHarness(fake: RouteHarness::fakeForLine(8000.0));
         $points = GeoFactory::line(8000.0);
@@ -107,8 +106,9 @@ final class SetupTest extends TestCase
         $h->setup->saveWaypoints($routeId, $manual);
         $h->drain(budgetS: 300, maxSlices: 300);
 
-        $set = $h->waypointSets->find($h->runs->latestSetup($routeId)?->waypointSetId ?? 0);
-        self::assertSame('manual', $set?->source);
+        $run = $h->runs->latestSetup($routeId);
+        self::assertNotNull($run);
+        self::assertSame('manual', $run->summaryString('mode'));
         self::assertGreaterThan($beforeRequests, count($h->fake->requests()));
         self::assertNotNull($h->references->latestCandidate($routeId));
     }
@@ -117,7 +117,7 @@ final class SetupTest extends TestCase
     public function testPersistentTransientFailuresMarkSetupFailed(): void
     {
         $fake = RouteHarness::fakeForLine(3000.0);
-        $fake->addFailure(0.0, 3000.0, ErrorClass::NETWORK, 'down', null);
+        $fake->addFailure(0.0, 3000.0, ErrorClass::NETWORK, 'down');
         $h = new JobHarness(fake: $fake, configExtra: ['net' => ['max_attempts' => 2]]);
         $routeId = RouteHarness::createDraft($h);
         $h->setup->start($routeId, 'auto');
@@ -126,18 +126,18 @@ final class SetupTest extends TestCase
         self::assertSame('setup_failed', $h->routes->find($routeId)?->status);
         self::assertNull($h->references->latestCandidate($routeId));
         self::assertNull($h->references->current($routeId));
-        self::assertSame('failed_technical', $h->runs->latestSetup($routeId)?->status);
+        self::assertSame('failed', $h->runs->latestSetup($routeId)?->status);
     }
 
     /** T-SETUP-06 */
-    public function testRebaseKeepsActiveReferenceUntilConfirmation(): void
+    public function testSecondSetupKeepsActiveReferenceUntilConfirmation(): void
     {
         $h = new JobHarness(fake: RouteHarness::fakeForLine(3000.0));
         $routeId = RouteHarness::activeRoute($h);
         $active = $h->references->current($routeId);
         self::assertNotNull($active);
 
-        $h->setup->start($routeId, 'rebase');
+        $h->setup->start($routeId, 'auto');
         $h->drain(budgetS: 300, maxSlices: 300);
 
         self::assertSame($active->id, $h->references->current($routeId)?->id, 'confirmed reference stays until confirm');

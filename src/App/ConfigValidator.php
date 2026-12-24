@@ -14,8 +14,7 @@ final class ConfigValidator
     private const INT_RANGES = [
         'auth.session_idle_s' => [60, 2592000],
         'auth.login_max_failures' => [1, 100],
-        'cron.time_budget_s' => [5, 55],
-        'cron.lease_s' => [30, 3600],
+        'cron.time_budget_s' => [10, 55],
         'gpx.max_bytes' => [1024, 104857600],
         'gpx.max_points' => [2, 2000000],
         'gpx.max_length_m' => [1000, 5000000],
@@ -281,8 +280,11 @@ final class ConfigValidator
             return is_int($v) || is_float($v) ? (float) $v : 0.0;
         };
 
-        if ($num('cron.lease_s') <= $num('cron.time_budget_s')) {
-            $errors[] = "'cron.lease_s' muss größer als 'cron.time_budget_s' sein.";
+        if ($num('cron.time_budget_s') < \App\Job\Budget::MIN_FOR_REQUEST_S) {
+            $errors[] = sprintf(
+                "'cron.time_budget_s' muss mindestens %.0f s sein (BRouter-Dauer plus Reserve).",
+                \App\Job\Budget::MIN_FOR_REQUEST_S,
+            );
         }
         if ($num('compare.exit_threshold_m') >= $num('compare.enter_threshold_m')) {
             $errors[] = "'compare.exit_threshold_m' muss kleiner als 'compare.enter_threshold_m' sein.";

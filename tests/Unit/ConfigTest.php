@@ -18,7 +18,7 @@ final class ConfigTest extends TestCase
         $config = TestConfig::create();
 
         self::assertSame('Europe/Berlin', $config->string('app.timezone_display'));
-        self::assertSame(20, $config->int('cron.time_budget_s'));
+        self::assertSame(25, $config->int('cron.time_budget_s'));
         self::assertSame(5, $config->int('net.pause_s.brouter'));
         self::assertSame(0.05, $config->float('compare.shift_max_delta_ratio'));
         self::assertSame('https://orm.example.test', $config->string('app.base_url'));
@@ -33,10 +33,10 @@ final class ConfigTest extends TestCase
 
     public function testOverridesWinAndNestedGroupsAreMergedKeyByKey(): void
     {
-        $config = TestConfig::create(['net' => ['pause_s' => ['brouter' => 7]], 'cron' => ['time_budget_s' => 15]]);
+        $config = TestConfig::create(['net' => ['pause_s' => ['brouter' => 7]], 'cron' => ['time_budget_s' => 25]]);
 
         self::assertSame(7, $config->int('net.pause_s.brouter'));
-        self::assertSame(15, $config->int('cron.time_budget_s'));
+        self::assertSame(25, $config->int('cron.time_budget_s'));
     }
 
     public function testListsAreReplacedNotMerged(): void
@@ -81,7 +81,7 @@ final class ConfigTest extends TestCase
             'wrong type' => [['cron' => ['time_budget_s' => '20']], "'cron.time_budget_s' hat den falschen Typ"],
             'negative number' => [['limits' => ['brouter_per_day' => -1]], "'limits.brouter_per_day'"],
             'time budget out of range' => [['cron' => ['time_budget_s' => 120]], "'cron.time_budget_s'"],
-            'lease not longer than budget' => [['cron' => ['lease_s' => 30, 'time_budget_s' => 30]], "'cron.lease_s' muss größer"],
+            'time budget below routing reserve' => [['cron' => ['time_budget_s' => 15]], 'BRouter-Dauer plus Reserve'],
             'ratio above 1' => [['findings' => ['change_delta_ratio' => 1.5]], "'findings.change_delta_ratio'"],
             'bad time zone' => [['app' => ['timezone_display' => 'Mars/Olympus']], "'app.timezone_display'"],
             'bad scheduled window' => [['cron' => ['scheduled_window' => '1-8']], "'cron.scheduled_window'"],
