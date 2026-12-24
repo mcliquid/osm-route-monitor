@@ -33,7 +33,6 @@ declare(strict_types=1);
             <a href="/">Übersicht</a>
             <a href="/findings">Meldungen</a>
             <a href="/routes/new">Neue Route</a>
-            <a href="/export">Export</a>
             <form method="post" action="/logout" class="inline-form">
                 <input type="hidden" name="_csrf" value="<?= e($csrfToken) ?>">
                 <button type="submit" class="link-button">Abmelden</button>

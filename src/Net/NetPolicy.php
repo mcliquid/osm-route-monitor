@@ -12,11 +12,9 @@ use App\App\Config;
 final class NetPolicy
 {
     public const BROUTER = 'brouter';
-    public const OVERPASS = 'overpass';
-    public const OSM_API = 'osm_api';
 
     /** Provider keys (rate-limit scope: pause, backoff, circuit) in configuration order. */
-    public const PROVIDERS = [self::BROUTER, self::OVERPASS, self::OSM_API];
+    public const PROVIDERS = [self::BROUTER];
 
     /**
      * @param array<string,int> $pauseS minimum pause between two requests per provider
@@ -45,9 +43,6 @@ final class NetPolicy
             $pause,
             [
                 'brouter' => $config->int('limits.brouter_per_day'),
-                'brouter_probe' => $config->int('limits.brouter_probe_per_day'),
-                'overpass' => $config->int('limits.overpass_per_day'),
-                'osm_api' => $config->int('limits.osm_api_per_day'),
             ],
             $config->int('net.max_attempts'),
             $config->int('net.backoff_base_s'),

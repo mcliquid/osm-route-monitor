@@ -12,10 +12,8 @@ use App\Net\NetPolicy;
 use App\Net\PoliteHttp;
 use App\Net\UsageLimiter;
 use App\Repository\ApiUsageRepository;
-use App\Repository\HttpCacheRepository;
 use App\Repository\ProviderStateRepository;
 use App\Routing\BRouterProvider;
-use App\Routing\DataVersionProbe;
 use App\Support\FrozenClock;
 use App\Support\Logger;
 use App\Support\SeededRandom;
@@ -35,11 +33,9 @@ final class NetHarness
     public readonly NetPolicy $policy;
     public readonly ProviderStateRepository $state;
     public readonly ApiUsageRepository $usage;
-    public readonly HttpCacheRepository $cache;
     public readonly UsageLimiter $limiter;
     public readonly CircuitBreaker $breaker;
     public readonly PoliteHttp $http;
-    public readonly DataVersionProbe $probe;
     public readonly BRouterProvider $brouter;
 
     /** @param array<string,mixed> $configExtra */
@@ -57,7 +53,6 @@ final class NetHarness
         $this->policy = NetPolicy::fromConfig($config);
         $this->state = new ProviderStateRepository($this->db);
         $this->usage = new ApiUsageRepository($this->db);
-        $this->cache = new HttpCacheRepository($this->db);
         $logger = Logger::null($this->clock);
         $this->limiter = new UsageLimiter($this->usage, $this->clock, $this->policy->dailyLimits);
         $this->breaker = new CircuitBreaker(
@@ -79,17 +74,8 @@ final class NetHarness
             $this->policy,
             self::USER_AGENT,
         );
-        $this->probe = new DataVersionProbe(
-            $this->http,
-            $this->cache,
-            $this->clock,
-            $config->nullableString('brouter.segments_url'),
-            $config->nullableString('brouter.profiles_url'),
-            $config->int('brouter.snapshot_lag_hours'),
-        );
         $this->brouter = new BRouterProvider(
             $this->http,
-            $this->probe,
             $this->clock,
             $this->policy,
             $config->string('brouter.base_url'),

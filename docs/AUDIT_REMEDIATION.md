@@ -1,4 +1,7 @@
+> **Historisch / nicht normativ.** Dieses Dokument beschreibt den früheren Re-Audit- oder Sanierungsplan vor dem Scope-Reset. Maßgeblich ist [SCOPE_RESET.md](SCOPE_RESET.md).
 # Audit-Remediation (Codex 2026-12-23)
+
+> **Historisches Dokument, nicht normativ.** Es hält fest, was der erste Korrekturbranch bis `fa5e895` über sich selbst aussagte. Das anschließende unabhängige Re-Audit hat die meisten Punkte **nicht** bestätigt und acht weitere gefunden (AUDIT-028 bis 035). Der aktuelle Stand steht in [ARCHITECTURE_REVIEW_REMEDIATION.md](ARCHITECTURE_REVIEW_REMEDIATION.md); der weitere Weg im [Umsetzungsplan](REAUDIT_IMPLEMENTATION_PLAN.md). Der Text unten ist unverändert.
 
 Basis-Commit des Audits: `bb9db95fc39abe3357c9a4d5fd5ed14b43473e1f`.  
 Ziel-Base für den Remediation-PR: **`origin/main`** (nach Merge PR #2).  

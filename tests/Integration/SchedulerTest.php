@@ -84,8 +84,8 @@ final class SchedulerTest extends TestCase
         self::assertSame($finished->modify('+7 days')->format('c'), Time::parse($route->nextCheckAt)->format('c'));
     }
 
-    /** T-SCHED-05 */
-    public function testUnchangedDataVersionSkipsRouting(): void
+    /** T-SCHED-05 (Scope-Reset: always route fresh — no skip) */
+    public function testUnchangedDataVersionStillRoutes(): void
     {
         $h = new JobHarness(fake: RouteHarness::fakeForLine(3000.0));
         $routeId = RouteHarness::activeRoute($h);
@@ -98,8 +98,8 @@ final class SchedulerTest extends TestCase
             "SELECT * FROM check_runs WHERE route_id = ? AND trigger = 'manual' ORDER BY id DESC LIMIT 1",
             [$routeId],
         );
-        self::assertSame('skipped_unchanged', $run['status'] ?? null);
-        self::assertSame($before, count($h->fake->requests()), 'no routing requests on skip');
+        self::assertSame('completed', $run['status'] ?? null);
+        self::assertGreaterThan($before, count($h->fake->requests()));
     }
 
     /** T-SCHED-06 */

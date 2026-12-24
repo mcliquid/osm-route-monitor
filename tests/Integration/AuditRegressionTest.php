@@ -49,8 +49,8 @@ final class AuditRegressionTest extends TestCase
         self::assertSame($full, $h->runs->latestGeometry($routeId));
     }
 
-    /** AUDIT-002 / crash schedule: skipped run still updates schedule atomically. */
-    public function testSkippedRunUpdatesSchedule(): void
+    /** AUDIT-002 / schedule: completed check updates next_check_at (no skip after Block A). */
+    public function testCompletedCheckUpdatesSchedule(): void
     {
         $h = new JobHarness();
         $routeId = RouteHarness::activeRoute($h);
@@ -64,7 +64,7 @@ final class AuditRegressionTest extends TestCase
         self::assertNotNull($after->lastRunId);
         $run = $h->runs->find((int) $after->lastRunId);
         self::assertNotNull($run);
-        self::assertSame('skipped_unchanged', $run->status);
+        self::assertSame('completed', $run->status);
         self::assertNotNull($after->nextCheckAt);
     }
 

@@ -7,8 +7,9 @@ declare(strict_types=1);
  *
  * Copy this file to config/config.php and fill in every key that is empty ('') below.
  * config.php only needs the keys you want to change: missing keys fall back to the defaults
- * in this file (SPECIFICATION section 3). Unknown keys and invalid values abort the start
- * with a descriptive error.
+ * in this file. Unknown keys and invalid values abort the start with a descriptive error.
+ *
+ * Product scope: see docs/SCOPE_RESET.md (authoritative).
  *
  * Lengths are in metres, durations in seconds unless the key name says otherwise.
  * Never commit config/config.php.
@@ -46,11 +47,6 @@ return [
         'scheduled_window' => '01:00-08:00',
     ],
 
-    'feed' => [
-        // REQUIRED. Read-only token for feed.php, must differ from cron.token.
-        'token' => '',
-    ],
-
     'paths' => [
         'data_dir' => __DIR__ . '/../data',
     ],
@@ -70,11 +66,6 @@ return [
 
     'brouter' => [
         'base_url' => 'https://brouter.de',
-        // null disables the data-version check.
-        'segments_url' => 'https://brouter.de/brouter/segments4',
-        // null disables the profile hash.
-        'profiles_url' => 'https://brouter.de/brouter/profiles2',
-        'snapshot_lag_hours' => 48,
         'timeout_s' => 45,
         'max_points_per_request' => 15,
     ],
@@ -127,8 +118,6 @@ return [
     'schedule' => [
         'interval_days_default' => 7,
         'jitter_max_minutes' => 120,
-        // Route at the latest after this many days even if the data version is unchanged.
-        'force_full_check_days' => 28,
         // Delays in hours after consecutive technical failures.
         'technical_retry_hours' => [6, 24],
     ],
@@ -141,9 +130,6 @@ return [
 
     'limits' => [
         'brouter_per_day' => 150,
-        'brouter_probe_per_day' => 50,
-        'overpass_per_day' => 20,
-        'osm_api_per_day' => 20,
         'mail_per_day' => 10,
     ],
 
@@ -151,8 +137,6 @@ return [
         // Minimum pause between two requests to the same provider.
         'pause_s' => [
             'brouter' => 5,
-            'overpass' => 10,
-            'osm_api' => 2,
         ],
         'max_attempts' => 3,
         'backoff_base_s' => 60,
@@ -160,29 +144,6 @@ return [
         'retry_after_cap_s' => 86400,
         'circuit_failures' => 5,
         'circuit_open_s' => 3600,
-    ],
-
-    'overpass' => [
-        'url' => 'https://overpass-api.de/api/interpreter',
-        'timeout_s' => 60,
-        'maxsize' => 67108864,
-    ],
-
-    'attribution' => [
-        'enabled' => true,
-        'bbox_buffer_m' => 100,
-        'max_bbox_deg2' => 0.05,
-        't1_margin_hours' => 72,
-        't2_margin_hours' => 24,
-        'max_candidates' => 20,
-        'max_changesets' => 5,
-        'wait_hours' => 2,
-        'for_geometry_shift' => false,
-    ],
-
-    'osm_api' => [
-        'enabled' => true,
-        'base_url' => 'https://api.openstreetmap.org',
     ],
 
     'mail' => [

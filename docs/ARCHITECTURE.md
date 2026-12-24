@@ -1,6 +1,9 @@
 # OSM Route Monitor – Architektur
 
-Stand: 2026-12-16 · Status: verbindlich für den MVP
+Stand: 2026-12-24 (Block R0) · Status: Zielstand, Entwurf bis zur Abnahme von R0
+
+> Die Entscheidungen ADR-18 bis ADR-27 sind **geplant und nicht umgesetzt**. Ausführlich, mit Messwerten und Vorrang für diese Themen: [REAUDIT_ARCHITECTURE.md](REAUDIT_ARCHITECTURE.md) („Arch“). Schnittstellen und Schema in §5 und §6 beschreiben den heutigen Code, soweit nicht anders vermerkt.
+
 Fachliche Regeln und Algorithmen: [SPECIFICATION.md](SPECIFICATION.md) · Begründungen und Quellen: [FEASIBILITY.md](FEASIBILITY.md)
 
 ---
@@ -40,16 +43,26 @@ Es gibt **keinen** dauerhaft laufenden Prozess. Jede Arbeit passiert in kurzen, 
 | ADR-05 | **Vergleich gegen eine unveränderliche, bestätigte Referenzroute**, nie gegen das GPX | Deterministisch, weniger False Positives | Vergleich mit Vorlauf (Drift unbemerkt), Vergleich mit GPX (Dauerrauschen) |
 | ADR-06 | **Multi-Stützpunkt-Requests in Chunks ≤ 50 km**, nicht ein Request pro Leg | Weniger Requests, gleiche Rechenlast für den Server; Chunks halten Laufzeit < maxRunningTime und machen Retries billig | Ein Request für 312 km (Timeout-Risiko), ein Request je Leg (60+ Requests) |
 | ADR-07 | **HTTP-Cron + Work Slices** (Zeitbudget 20 s, Zustand nach jedem externen Request in DB) | ALL-INKL-Cron ruft nur URLs auf; Timeout unbekannt | CLI-Cron (nicht verfügbar), Pseudo-Cron bei Seitenaufruf |
-| ADR-08 | **Prozesssperre als Lease in SQLite** (`locks`-Tabelle, `BEGIN IMMEDIATE`), Lease 90 s | Funktioniert ohne `flock`-Garantien auf Netzwerkspeicher, überlebt abgebrochene Requests durch Ablauf | Nur `flock` |
-| ADR-09 | **Skip bei unverändertem Datenstand** (HEAD auf `.rd5`, Engine-Version, Profil-Hash) | Größte Einsparung externer Last | Immer routen |
+| ADR-08 | **Lease in SQLite für lokale Schreibzugriffe**, ab R3 mit Epoche; für externe Anfragen zusätzlich ADR-20 | Ablauf überlebt Abbrüche; Epoche hindert abgelöste Prozesse am Schreiben. Ein Ablauf kann das Senden nicht schützen | nur Lease (erlaubt überlappende Anfragen), nur `flock` (kein Fencing in der Datenbank) |
+| ADR-09 | **Aufgehoben (R6).** Früher: Skip bei unverändertem Datenstand | Ein gleicher Zeitstempel beweist keinen gleichen Datenstand; jede Prüfung routet vollständig, auch jeder Setup-Durchgang | Skip mit Zusatzprüfungen, Wiederverwendung im selben Lauf |
 | ADR-10 | **Ursachenermittlung via Overpass `adiff`**, OSM-API nur für Changeset-Metadaten | BRouter liefert keine Way-IDs; OSM-API ist laut OSMF nicht für Read-only-Projekte gedacht | OSM-API `map`/History pro Way |
 | ADR-11 | **Geometrien als Encoded Polyline (Präzision 6)** in TEXT-Spalten | Kompakt (~8× kleiner als JSON), trivial in PHP und JS zu (de)kodieren | GeoJSON-Text, SpatiaLite (nicht verfügbar) |
 | ADR-12 | **Server-Rendering mit PHP-Templates + kleine JSON-Endpoints** für Kartendaten | Kein Build-Schritt, kein SPA | React/Vue |
 | ADR-13 | **Leaflet lokal ausgeliefert** (`public/assets/vendor/leaflet/`, Version 1.9.4) | CSP `script-src 'self'`, kein CDN-Tracking | CDN |
-| ADR-14 | **E-Mail über PHP `mail()`** hinter `Mailer`-Interface; Outbox-Tabelle | Keine Abhängigkeit; SMTP später nachrüstbar | PHPMailer |
+| ADR-14 | **E-Mail über PHP `mail()`** hinter `Mailer`-Interface; Outbox-Tabelle; Zustellung mindestens versucht, Doppel möglich (R9) | Keine Abhängigkeit; SMTP später nachrüstbar | PHPMailer, zugesagte genau einmalige Zustellung (nicht erreichbar) |
 | ADR-15 | **Single-User-Authentifizierung** (Passwort-Hash in Konfig), optional zusätzlich KAS-Verzeichnisschutz | Persönliches Werkzeug | Benutzerverwaltung |
 | ADR-16 | **Keinerlei Schreibzugriff auf OSM.** Nur Links (OSM, OSMCha, JOSM, iD) | Anforderung; Routingabweichung ≠ OSM-Fehler | – |
 | ADR-17 | **Uhrzeiten intern in UTC** (ISO 8601 `Y-m-d\TH:i:s\Z` als TEXT), Anzeige in `Europe/Berlin` | Eindeutig, sortierbar | Unix-Timestamps (schlechter lesbar in DB) |
+| ADR-18 | **Datengenerationen**: Datenbank und GPX als ein Stand, Auswahl in einer nie ausgetauschten Kontrolldatenbank; Upgrade und Wiederherstellung auf einer Kopie (R2a, R10) | ein Umschaltpunkt, nach jedem Prozessabbruch ganz alt oder ganz neu | mehrere Umbenennungen, Zeigerdatei, symbolischer Link |
+| ADR-19 | **Ein Veröffentlichungspunkt** je Lauf, Status `publishing` und `blocked` (R4a) | kein halbes Ergebnis sichtbar, kein endloser Neuversuch | mehrere Transaktionen, neuer Lauf bei jedem Fehler |
+| ADR-20 | **Sendesperre je Host** (`flock`) von der letzten Prüfung bis zum gespeicherten Ausgang, Anfragejournal als einzige Zählung (R5a) | verhindert überlappende Anfragen auch bei angehaltenen Prozessen; ohne verlässliches `flock` keine Freigabe für das Hosting | Zeitablauf und Übernahme, Zählung nach dem Senden |
+| ADR-21 | **Tages- und Wochenmenge mit Vorrang für reguläre Prüfungen**, Aufnahme neuer Routen nur bei freier Last (R5a, R6) | Schonung des Betreibers ist technisch begrenzt statt geschätzt | nur Tageslimit |
+| ADR-22 | **Umfang, Datenkonsistenz und Bearbeitung getrennt** (R2b, R6) | „alles abgerufen“ beweist keinen gemeinsamen Kartenstand | ein Kennzeichen „vollständig“ |
+| ADR-23 | **Ordnungstreue Zuordnung mit größtem Gewinn** statt schrittweiser Suche (R7) | richtungsgleich, für Rundkurse und Stichfahrten geeignet, Aufwand begrenzt | Mengenabstand, Fréchet/DTW (zu teuer), schrittweise Suche mit Fenster |
+| ADR-24 | **Unveränderlichkeit über erlaubte Übergänge** statt über einzelne Spalten, Schutz auch gegen `REPLACE` (R2b) | neue Spalten sind von selbst geschützt oder fallen im Test auf | Sperrliste |
+| ADR-25 | **Ereignisse und Mails als unveränderliche Schnappschüsse** (R4a, R9) | Feed und Mail ändern sich nachträglich nicht | Text aus heutigem Stand |
+| ADR-26 | **Hosting-Prüfung standardmäßig aus**, eigenes Geheimnis, höchstens 24 h (R11) | kleinste Angriffsfläche | Cron-Token |
+| ADR-27 | **Echte Sender während des Umbaus fest abgeschaltet** (`App\Release`, R2a bis R9) | Zwischenstände können fremde Dienste nicht belasten | reines Verbot des Deployments |
 
 ---
 
@@ -68,7 +81,8 @@ osm-route-monitor/
 │   └── config.php                # NICHT im Repo (.gitignore), auf Server angelegt
 ├── migrations/
 │   ├── 001_init.sql
-│   └── …                         # fortlaufend, nie nachträglich ändern
+│   ├── …                         # fortlaufend, nie nachträglich ändern
+│   └── control/                  # geplant ab R2a: eigene Migrationen der Kontrolldatenbank
 ├── public/                       # EINZIGER Webroot (Domain im KAS hierauf zeigen lassen)
 │   ├── .htaccess                 # Rewrite auf index.php, Security-Header, Dotfiles sperren
 │   ├── index.php                 # Front Controller (UI + JSON-API)
@@ -109,9 +123,10 @@ osm-route-monitor/
 │   └── findings/index.php, findings/show.php
 ├── data/                         # NICHT im Repo; schreibbar; außerhalb Webroot
 │   ├── .htaccess                 # "Require all denied" (Fallback)
-│   ├── app.sqlite
-│   ├── gpx/<route_id>/<sha256>.gpx
-│   ├── backups/app-YYYY-MM-DD.sqlite
+│   ├── app.sqlite, gpx/          # heute; ab R2a Generation „legacy“ bzw. generations/<id>/
+│   ├── control.sqlite, *.lock    # geplant ab R2a, wird nie ausgetauscht
+│   ├── generations/, incoming/   # geplant ab R2a
+│   ├── backups/                  # heute *.sqlite; ab R2a vollständige *.zip
 │   └── logs/app-YYYY-MM.log
 ├── tests/
 │   ├── Unit/ …                   # spiegelt src/
@@ -144,6 +159,8 @@ Controller ──▶ Service (Planning, Compare, Finding, Attribution, Job, Noti
 ---
 
 ## 5. Datenbankschema (`migrations/001_init.sql`)
+
+> Gezeigt ist 001. Es gelten zusätzlich 002–004. Geplant sind 005 (R2b), 006 (R5a) und die Kontrolldatenbank (R2a); vollständige Entwürfe im [Umsetzungsplan](REAUDIT_IMPLEMENTATION_PLAN.md), Anhänge A–C, Regeln in Arch §5.
 
 Konventionen: `id INTEGER PRIMARY KEY`, Zeitstempel als TEXT UTC ISO 8601, JSON als TEXT, Geometrien als Encoded Polyline (Präzision 6) TEXT, Strecken in Metern (REAL), Booleans als INTEGER 0/1.
 
@@ -542,7 +559,8 @@ final class RoutingException extends \RuntimeException
 `BRouterProvider`:
 - Request: `GET {base_url}/brouter?lonlats={lon,lat|…}&profile={p}&alternativeidx=0&format=geojson&timode=0` plus `&profile:{k}={v}` je Override. Koordinaten mit 6 Nachkommastellen, Dezimalpunkt (`sprintf('%.6F')`, locale-unabhängig).
 - Antwort parsen: erstes Feature `geometry.coordinates` → `LatLon` (Höhe verwerfen); `properties.track-length`; `properties.creator` → `engineVersion`; `properties.messages` (erste Zeile = Header, Spalten über Header-Namen auflösen, nicht über Index) → `WaySegment` aus `Distance` und `WayTags` (ob `Distance` Segmentlänge oder kumuliert ist, wird im Smoke-Test an einer echten Antwort bestimmt, siehe SPECIFICATION §5.4).
-- `dataVersion()`: berechnet die 5°-Kacheln, die die Bounding Box schneidet (Name `E{lon5}_N{lat5}.rd5` bzw. `W…`/`S…`; lon5 = floor(lon/5)*5), HEAD auf `{segments_url}/{tile}`; Fingerprint = sortierte Liste `tile@Last-Modified`; `snapshotTime` = ältester Last-Modified minus `brouter.snapshot_lag_hours` (Default 48). Ergebnis 6 h gecacht.
+- `dataVersion()`: berechnet die 5°-Kacheln, die die Bounding Box schneidet (Name `E{lon5}_N{lat5}.rd5` bzw. `W…`/`S…`; lon5 = floor(lon/5)*5), HEAD auf `{segments_url}/{tile}`; Fingerprint = sortierte Liste `tile@Last-Modified`; `snapshotTime` = ältester Last-Modified minus `brouter.snapshot_lag_hours` (Default 48). Ergebnis 6 h gecacht; ab R6 wird je Lauf neu gelesen, weil sonst ein Wechsel unbemerkt bliebe. Es ist eine Schätzung, kein Beweis eines gemeinsamen Datenstands.
+- Engine-Version: Fehlt `creator`, ist der Wert ab R2b `null` („unbekannt“), nie ein Ersatztext.
 - `profileHash()`: GET `{profiles_url}/{profile}.brf`, sha256 über den Body, 24 h im `http_cache`. Bei 404 → `null`.
 
 ### 6.2 HTTP-Client und Höflichkeitsschicht
@@ -555,13 +573,14 @@ interface HttpClient
 }
 ```
 
-Alle Provider-Clients nutzen `PoliteHttp` (Dekorator), der **vor jedem Request**:
-1. `UsageLimiter::assertAllowed($provider)` – Tageslimit aus Konfig (`api_usage`), sonst `LimitExceeded`.
-2. `CircuitBreaker::assertClosed($provider)` – `provider_state.circuit_open_until`/`backoff_until`.
-3. Mindestpause: wenn `now - last_request_at < pause_s`, dann `usleep` **nur**, wenn die Restzeit ins Zeitbudget passt, sonst Abbruch des Slices (Weiterarbeit beim nächsten Cron).
-4. Setzt `User-Agent: OSM-Route-Monitor/<version> (+<contact_url>)`, `Accept-Encoding: gzip`.
+Heute nutzen alle Provider-Clients `PoliteHttp` mit Tageslimit, Schutzschalter und Mindestpause. **Ab R5a** gibt es genau einen Weg nach außen, `PoliteHttp::send()`:
 
-und **nach** dem Request `api_usage` und `provider_state` aktualisiert (Erfolg setzt `consecutive_failures=0`).
+1. Dateisperre des Hosts nehmen; belegt → Einheit zurückstellen.
+2. In der Kontrolldatenbank Schutzschalter, Wartezeit, Pause ab Ende, Tages- und Wochenmenge, Reserve und Versuche prüfen und die Anfrage buchen.
+3. Lease und Restzeit erneut prüfen, senden (`User-Agent: OSM-Route-Monitor/<version> (+<contact_url>)`, `Accept-Encoding: gzip`).
+4. Ausgang speichern, dann Sperre freigeben. Endet der Prozess vorher, gilt der Ausgang als unbekannt und die Anfrage zählt.
+
+Ablauf und Messwerte: Arch §3.3.
 
 ### 6.3 Weitere Service-Schnittstellen (Signaturen verbindlich)
 
@@ -633,6 +652,10 @@ Alle UI-Routen außer `/login` erfordern Session-Login. Alle `POST` erfordern CS
 
 ---
 
+Geplant: Wiederherstellung und Verwaltung der Generationen (R2a, R10), „Weiterarbeiten“ als POST (R12), `smoke.php` nur eingeschaltet und per POST (R11).
+
+---
+
 ## 7. Ablauf: Lebenszyklus einer Route
 
 ```
@@ -642,6 +665,7 @@ Upload GPX ─▶ draft ─(Setup-Lauf eingereiht)─▶ setup_running
    awaiting_confirmation ─(Nutzer bestätigt)─▶ active  [next_check_at = now + interval]
    setup_running ─(technischer Fehler nach Retries)─▶ setup_failed ─(Nutzer: erneut)─▶ setup_running
    active ─(pause)─▶ paused ─(resume)─▶ active [next_check_at = now + 1 h]
+   jeder Abbruch eines Setups ─▶ Status davor (ab R4b)
    active ─(rebase: neuer Kandidat)─▶ active + Kandidat; erst Bestätigung ersetzt current_reference_id,
           alte Referenz → superseded, offene Meldungen → superseded
 ```
@@ -651,23 +675,17 @@ Upload GPX ─▶ draft ─(Setup-Lauf eingereiht)─▶ setup_running
 ```
 cron.php
  ├─ Token prüfen (hash_equals) → sonst 403, kein Body
- ├─ ignore_user_abort(true); @set_time_limit(cron.time_budget_s + 10) (Host-Limit unbekannt; maßgeblich ist deadline)
- ├─ Lease "worker" holen (90 s) → wenn belegt: 204, Ende
- ├─ deadline = now + cron.time_budget_s (20 s) — alle Abbrüche und Budgetprüfungen gegen diese Uhr, nicht gegen max_execution_time
- ├─ JobRunner::runSlice(deadline)       (Details SPECIFICATION §9)
- │    1. Wartung (Backup 1×/Tag, Cleanup 1×/Tag)       – nur wenn Budget > 10 s
- │    2. Scheduler::enqueueDue()                       – fällige Routen → queued (max. 1 neue pro Slice)
- │    3. Schritte des ältesten aktiven Laufs (probe → routing chunks → compare → ingest)
- │    4. Offene Attributionen (max. 1 Overpass-Request pro Slice)
- │    5. Notifier::flush(max 5)
- │    Nach jedem externen Request: Zustand committen, Lease verlängern, Budget prüfen
- ├─ Lease freigeben
+ ├─ Zugangssperre und aktive Generation (ab R2a) → sonst 503
+ ├─ ignore_user_abort(true); set_time_limit nur als Versuch; maßgeblich ist die eigene Frist
+ ├─ Lease "worker" holen (90 s, ab R3 mit Epoche) → belegt: 204, zählt nicht als Erfolg
+ ├─ JobRunner::runSlice(deadline)       (SPECIFICATION §9, Arch §4)
+ ├─ Lease freigeben, nur die eigene
  └─ 204 No Content (Normalfall) | 500 + Text "ORM-CRON-FEHLER: …" (unerwartete Exception)
 ```
 
-Der Cron wird im KAS **alle 10 Minuten** eingerichtet. Ein 312-km-Lauf (7 Chunks, 5 s Pause, ~2–5 s Routing) braucht 2–4 Slices, also ≤ 40 min.
+Der Cron wird im KAS **alle 10 Minuten** eingerichtet. Dauer eines Laufs: mehrere Slices, abhängig von Chunkzahl, Antwortzeit und Pausen; ein Wert für das echte Hosting liegt nicht vor (G1, G3).
 
-Manuelle Prüfung aus der UI: Der POST reiht nur ein und führt anschließend **einen** Slice (max. 15 s) synchron aus, damit der Nutzer Fortschritt sieht; die UI pollt `/api/runs/{id}/map` alle 5 s und zeigt den Status. Kein Polling startet Arbeit – nur Cron und die POST-Aktion.
+Manuelle Prüfung aus der UI: Der POST reiht ein und führt anschließend **einen** Slice (max. 15 s) aus. Das Polling zeigt nur den Stand und startet nie Arbeit.
 
 ---
 
@@ -681,8 +699,8 @@ Manuelle Prüfung aus der UI: Der POST reiht nur ein und führt anschließend **
 | CSP | `default-src 'self'; img-src 'self' data: https://tile.openstreetmap.org; script-src 'self'; style-src 'self'; connect-src 'self' http://127.0.0.1:8111; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`. Zusätzlich `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin` (Tile-Policy verlangt Referer), `Strict-Transport-Security`. |
 | Upload / XML | Max. 15 MB (`gpx.max_bytes`); MIME nicht vertrauen; Parser `XMLReader` mit `LIBXML_NONET`, **ohne** `LIBXML_NOENT`/`LIBXML_DTDLOAD`; Dokument mit `DOCTYPE` → Ablehnung; Wurzelelement muss `gpx` sein; max. 200 000 Punkte; Koordinaten-Bereichsprüfung; Datei wird unter `data/gpx/<route_id>/<sha256>.gpx` abgelegt (nie Originalname). |
 | SSRF | Externe Basis-URLs ausschließlich aus `config.php`; kein Endpoint nimmt URLs entgegen; cURL mit `CURLOPT_PROTOCOLS = HTTPS` (und HTTP nur, wenn in Konfig ausdrücklich so gesetzt), `CURLOPT_FOLLOWLOCATION=false`. |
-| Missbrauch der Prüfungen | Cron nur mit 32-Byte-Token (zufällig, Konfig) + optional Basic Auth; manuelle Prüfung nur eingeloggt + CSRF + Limits (2/Route/Tag, 10 global/Tag, Mindestabstand 30 min pro Route); Tageslimits pro Provider unabhängig vom Auslöser. |
-| Parallele Läufe | Lease-Lock `worker` + Unique-Index `uq_runs_active` (max. ein aktiver Lauf pro Route). |
+| Missbrauch der Prüfungen | Cron nur mit Token aus 32 zufälligen Bytes (64 Hex-Zeichen, Konfig) + optional Basic Auth; manuelle Prüfung nur eingeloggt + CSRF + Limits (2/Route/Tag, 10 global/Tag, Mindestabstand 30 min pro Route); Tages- und ab R5a Wochenmengen pro Provider unabhängig vom Auslöser. Hosting-Prüfung ab R11 aus, mit eigenem Geheimnis. |
+| Parallele Läufe | Lease `worker` (ab R3 mit Epoche) + Unique-Index `uq_runs_active` (max. ein aktiver Lauf pro Route) + ab R5a Sendesperre je Host. |
 | Zugangsdaten | `config/config.php` außerhalb Webroot, Rechte 0600 (sofern möglich), nicht im Repo; Tokens aus `random_bytes(32)`; keine Secrets in Logs (URL-Logging maskiert `t=`). |
 | Feed | Eigener read-only Token; Feed enthält nur Routenname, Kurztext, Link in die (login-geschützte) App – keine Koordinatenlisten. |
 | Fehlerausgabe | `display_errors=0` in Produktion; Exceptions → Log + generische Fehlerseite. |
@@ -692,11 +710,11 @@ Manuelle Prüfung aus der UI: Der POST reiht nur ein und führt anschließend **
 
 ## 10. Backup und Wiederherstellung
 
-- **Täglich** (erster Cron-Slice nach 03:00 Europe/Berlin): `VACUUM INTO 'data/backups/app-YYYY-MM-DD.sqlite'`; Rotation: 14 tägliche + 8 wöchentliche (Sonntag) Sicherungen.
-- **Export** in der UI (`/export`): ZIP mit aktuellem `VACUUM INTO`-Snapshot und allen GPX-Dateien. Empfehlung: nach jeder Referenzbestätigung herunterladen.
-- **Hoster-Sicherung** (Dateien ~14-tägig) als dritte Linie.
-- **Wiederherstellung:** Cron im KAS deaktivieren → `data/app.sqlite` per SFTP durch Backup ersetzen → `data/gpx/` ggf. aus ZIP zurückspielen → App aufrufen (Migrator prüft Schema) → Cron aktivieren. Beschreibung im README (Schritt 1).
-- **Integrität:** `PRAGMA integrity_check` beim täglichen Backup; Fehler → `technical_alert`-Mail.
+**Heute (Code auf `fa5e895`):** tägliche Kopie der Datenbank ohne GPX-Dateien; Export-ZIP mit Datenbank und GPX. Eine fehlende GPX-Datei wird nicht gemeldet. Eine Wiederherstellung durch Austausch von `data/app.sqlite` ist **nicht absturzfest** und kann alte Mails erneut auslösen; Anleitung und Warnung im README.
+
+**Geplant (R2a, R10):** Arch §2. Ein Format für Tagessicherung, Export und Wiederherstellung (ZIP mit Datenbank, GPX, Manifest). Wiederhergestellt wird in eine neue Generation, die nach vollständiger Prüfung in einem Schritt aktiv wird. Mengen, Sperrzeiten und Versandjournal bleiben dabei erhalten. Rotation 14 täglich, 8 wöchentlich.
+
+Für beides gilt: Die Hoster-Sicherung (Dateien etwa 14-tägig) ist nur die letzte Linie. Gegen Stromausfall und Plattenschaden hilft nur eine heruntergeladene Sicherung.
 
 ---
 
@@ -706,8 +724,10 @@ Manuelle Prüfung aus der UI: Der POST reiht nur ein und führt anschließend **
 2. Per SFTP nach `/osm-route-monitor/` hochladen und entpacken (bzw. Ordner hochladen).
 3. KAS: Subdomain anlegen, Zielverzeichnis `/osm-route-monitor/public/`, PHP-Version ≥ 8.2, Let's Encrypt aktivieren.
 4. `config/config.php` aus `config.example.php` anlegen (Passwort-Hash mit `tools/hash_password.php` lokal erzeugen, Tokens mit `bin2hex(random_bytes(32))`).
-5. `data/` anlegen, beschreibbar. Erster Aufruf führt Migrationen aus.
-6. Einmalig `tools/smoke_test.php` ausführen (nur über temporäre Kopie nach `public/`, danach löschen) – Ergebnisse dokumentieren.
+5. `data/` anlegen, beschreibbar. Erster Aufruf führt Migrationen aus; ab R2a legt nur die ausdrückliche Ersteinrichtung eine Datenbank an.
+6. Hosting-Prüfung nach [HOSTING_SMOKE.md](HOSTING_SMOKE.md) – Ergebnisse dokumentieren.
 7. KAS-Cronjob: URL `https://<subdomain>/cron.php?t=<cron_token>`, alle 10 min, E-Mail-Ausgabe an Admin aktivieren (leere Ausgabe = keine Mail).
 
-Updates: neue Dateien hochladen, `data/` und `config/config.php` nie überschreiben; Migrationen laufen beim nächsten Request automatisch unter dem Lease `migrate`.
+Updates: `data/` und `config/config.php` nie überschreiben. Heute laufen Migrationen beim nächsten Request unter dem Lease `migrate`. Ab R2a wird eine Kopie migriert, geprüft und umgeschaltet; der Rückweg ist die vorige Generation **zusammen** mit dem vorigen Code.
+
+**Freigabe:** Kein Zwischenstand des Umbaus wird produktiv eingesetzt. Architektur-, Code-, Hosting-, Betreiber- und Produktionsfreigabe sind getrennte Entscheidungen (Arch §13).

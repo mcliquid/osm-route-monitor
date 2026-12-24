@@ -234,7 +234,7 @@ final class RouteManagementTest extends TestCase
     }
 
     /** T-ROUTE-04 */
-    public function testSoftDeleteRestoreAndPurgeWithNameConfirmation(): void
+    public function testPermanentDeleteWithNameConfirmation(): void
     {
         $app = $this->loggedInApp();
         $id = $this->routeId($this->upload($app));
@@ -242,42 +242,20 @@ final class RouteManagementTest extends TestCase
         $runId = DbFixtures::insertRun($app->db, $id, $setId, 'routing');
         $app->db->execute("UPDATE routes SET status = 'active', next_check_at = '2027-01-20T00:00:00Z' WHERE id = ?", [$id]);
 
-        // Soft delete cancels the active run and pauses the route.
-        self::assertSame(303, $app->postWithCsrf('/routes/' . $id . '/delete')->status);
-        $row = $app->db->fetchOne('SELECT status, deleted_at, next_check_at FROM routes WHERE id = ?', [$id]);
-        self::assertSame(['status' => 'paused', 'deleted_at' => '2027-01-15T12:00:00Z', 'next_check_at' => null], $row);
-        self::assertSame('cancelled', $app->db->fetchValue('SELECT status FROM check_runs WHERE id = ?', [$runId]));
-        self::assertStringContainsString('Papierkorb', $app->request('GET', '/')->body);
-        self::assertStringContainsString('Wiederherstellen', $app->request('GET', '/routes/' . $id)->body);
-
-        // Editing or deleting twice is refused.
-        $app->postWithCsrf('/routes/' . $id . '/rename', ['name' => 'X', 'description' => '', 'interval_days' => '7']);
-        self::assertSame('Mallorca Testrunde', $app->db->fetchValue('SELECT name FROM routes WHERE id = ?', [$id]));
-
-        // Restore: no reference yet, so back to draft.
-        $app->postWithCsrf('/routes/' . $id . '/restore');
-        self::assertSame(['status' => 'draft', 'deleted_at' => null], $app->db->fetchOne('SELECT status, deleted_at FROM routes WHERE id = ?', [$id]));
-
-        // Purge is refused while the route is not in the trash.
-        $app->postWithCsrf('/routes/' . $id . '/purge', ['confirm_name' => 'Mallorca Testrunde']);
+        self::assertSame(303, $app->postWithCsrf('/routes/' . $id . '/delete', ['confirm_name' => 'falscher Name'])->status);
         self::assertSame(1, $app->db->fetchValue('SELECT COUNT(*) FROM routes'));
+        self::assertSame('routing', $app->db->fetchValue('SELECT status FROM check_runs WHERE id = ?', [$runId]));
 
-        $app->postWithCsrf('/routes/' . $id . '/delete');
-        $app->postWithCsrf('/routes/' . $id . '/purge', ['confirm_name' => 'falscher Name']);
-        self::assertSame(1, $app->db->fetchValue('SELECT COUNT(*) FROM routes'));
-        self::assertStringContainsString('stimmt nicht', $app->request('GET', '/routes/' . $id)->body);
-        self::assertDirectoryExists($app->tmp->path . '/gpx/' . $id);
-
-        $purged = $app->postWithCsrf('/routes/' . $id . '/purge', ['confirm_name' => ' Mallorca Testrunde ']);
-        self::assertSame(303, $purged->status);
-        self::assertSame('/', $purged->header('Location'));
+        $deleted = $app->postWithCsrf('/routes/' . $id . '/delete', ['confirm_name' => ' Mallorca Testrunde ']);
+        self::assertSame(303, $deleted->status);
+        self::assertSame('/', $deleted->header('Location'));
         self::assertSame(0, $app->db->fetchValue('SELECT COUNT(*) FROM routes'));
         self::assertSame(0, $app->db->fetchValue('SELECT COUNT(*) FROM waypoint_sets'), 'cascade');
         self::assertSame(0, $app->db->fetchValue('SELECT COUNT(*) FROM check_runs'), 'cascade');
         self::assertDirectoryDoesNotExist($app->tmp->path . '/gpx/' . $id);
     }
 
-    public function testPurgeWorksForRouteWithConfirmedReference(): void
+    public function testPermanentDeleteWorksForRouteWithConfirmedReference(): void
     {
         $app = $this->loggedInApp();
         $id = $this->routeId($this->upload($app));
@@ -285,12 +263,7 @@ final class RouteManagementTest extends TestCase
         $referenceId = DbFixtures::insertReference($app->db, $id, $setId, 'confirmed', '2027-01-10T00:00:00Z');
         $app->db->execute('UPDATE routes SET current_reference_id = ? WHERE id = ?', [$referenceId, $id]);
 
-        $app->postWithCsrf('/routes/' . $id . '/delete');
-        $app->postWithCsrf('/routes/' . $id . '/restore');
-        self::assertSame('paused', $app->db->fetchValue('SELECT status FROM routes WHERE id = ?', [$id]), 'a route with a reference comes back paused');
-
-        $app->postWithCsrf('/routes/' . $id . '/delete');
-        $app->postWithCsrf('/routes/' . $id . '/purge', ['confirm_name' => 'Mallorca Testrunde']);
+        $app->postWithCsrf('/routes/' . $id . '/delete', ['confirm_name' => 'Mallorca Testrunde']);
 
         self::assertSame(0, $app->db->fetchValue('SELECT COUNT(*) FROM routes'));
         self::assertSame(0, $app->db->fetchValue('SELECT COUNT(*) FROM reference_routes'));
@@ -301,9 +274,8 @@ final class RouteManagementTest extends TestCase
         $app = $this->loggedInApp();
 
         self::assertSame(404, $app->request('GET', '/routes/999')->status);
-        foreach (['rename', 'delete', 'restore', 'purge'] as $action) {
-            self::assertSame(404, $app->postWithCsrf('/routes/999/' . $action, ['name' => 'x', 'interval_days' => '7'])->status, $action);
-        }
+        self::assertSame(404, $app->postWithCsrf('/routes/999/rename', ['name' => 'x', 'interval_days' => '7'])->status);
+        self::assertSame(404, $app->postWithCsrf('/routes/999/delete', ['confirm_name' => 'x'])->status);
         self::assertSame(404, $app->request('GET', '/download/routes/999/original.gpx')->status);
     }
 

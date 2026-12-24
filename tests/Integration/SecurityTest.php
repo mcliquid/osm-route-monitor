@@ -316,7 +316,7 @@ final class SecurityTest extends TestCase
             [],
             ['t' => ''],
             ['t' => 'wrong'],
-            ['t' => TestConfig::FEED_TOKEN],
+            ['t' => str_repeat('b', 64)],
             ['t' => substr(TestConfig::CRON_TOKEN, 0, 63)],
             ['t' => TestConfig::CRON_TOKEN . 'x'],
             ['t' => [TestConfig::CRON_TOKEN]],
@@ -344,19 +344,6 @@ final class SecurityTest extends TestCase
         $source = (string) file_get_contents(dirname(__DIR__, 2) . '/src/App/Kernel.php');
 
         self::assertStringContainsString("hash_equals(\$this->container->get(Config::class)->string('cron.token')", $source);
-        self::assertStringContainsString("hash_equals(\$this->container->get(Config::class)->string('feed.token')", $source);
-    }
-
-    /** T-SEC-08: feed.php with a wrong token yields 404. */
-    public function testFeedWithWrongTokenIsNotFound(): void
-    {
-        $app = new TestApp();
-
-        foreach ([[], ['t' => 'wrong'], ['t' => TestConfig::CRON_TOKEN]] as $query) {
-            $response = $app->kernel->handleFeed(\App\Http\Request::create('GET', '/feed.php', $query));
-            self::assertSame(404, $response->status);
-            self::assertSame('', $response->body);
-        }
     }
 
     /**

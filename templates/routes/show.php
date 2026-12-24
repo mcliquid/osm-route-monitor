@@ -21,7 +21,7 @@ $id = $route->id;
 <section class="card">
     <div class="card-head">
         <h1><?= e($route->name) ?></h1>
-        <span class="badge"><?= e($route->isDeleted() ? 'Im Papierkorb' : $fmt->status($route->status)) ?></span>
+        <span class="badge"><?= e($fmt->status($route->status)) ?></span>
     </div>
     <?php if ($route->description !== ''): ?>
         <p class="description"><?= e($route->description) ?></p>
@@ -43,9 +43,7 @@ $id = $route->id;
         </dd>
         <dt>Hochgeladen</dt><dd><?= e($fmt->dateTime($route->createdAt)) ?> (<?= e($route->gpxOriginalName) ?>)</dd>
     </dl>
-    <?php if ($route->isDeleted()): ?>
-        <p class="alert alert-warning">Diese Route wurde am <?= e($fmt->dateTime($route->deletedAt)) ?> in den Papierkorb verschoben.</p>
-    <?php elseif (in_array($route->status, ['draft', 'setup_failed', 'awaiting_confirmation', 'setup_running'], true)): ?>
+    <?php if (in_array($route->status, ['draft', 'setup_failed', 'awaiting_confirmation', 'setup_running'], true)): ?>
         <p class="muted">
             <?php if ($route->status === 'awaiting_confirmation'): ?>
                 Referenzkandidat wartet auf Bestätigung.
@@ -60,34 +58,31 @@ $id = $route->id;
         </p>
     <?php endif; ?>
 
-    <?php if (!$route->isDeleted()): ?>
-        <div class="button-row actions-row">
-            <?php if ($route->status === 'active'): ?>
-                <form method="post" action="/routes/<?= e($id) ?>/check" class="inline-form">
-                    <input type="hidden" name="_csrf" value="<?= e($csrfToken) ?>">
-                    <label class="inline-check"><input type="checkbox" name="force" value="1"> Auch bei unverändertem Datenstand</label>
-                    <button type="submit">Jetzt prüfen</button>
-                </form>
-                <form method="post" action="/routes/<?= e($id) ?>/pause" class="inline-form">
-                    <input type="hidden" name="_csrf" value="<?= e($csrfToken) ?>">
-                    <button type="submit">Pausieren</button>
-                </form>
-                <form method="post" action="/routes/<?= e($id) ?>/rebase" class="inline-form">
-                    <input type="hidden" name="_csrf" value="<?= e($csrfToken) ?>">
-                    <button type="submit">Neue Referenz erstellen</button>
-                </form>
-            <?php elseif ($route->status === 'paused'): ?>
-                <form method="post" action="/routes/<?= e($id) ?>/resume" class="inline-form">
-                    <input type="hidden" name="_csrf" value="<?= e($csrfToken) ?>">
-                    <button type="submit">Fortsetzen</button>
-                </form>
-            <?php endif; ?>
-            <a class="button" href="/routes/<?= e($id) ?>/setup">Einrichtung</a>
-        </div>
-        <?php if ($activeRun !== null): ?>
-            <p class="muted">Aktiver Lauf: <a href="/runs/<?= e($activeRun->id) ?>">#<?= e($activeRun->id) ?></a>
-                (<?= e($fmt->runStatus($activeRun->status)) ?>, <?= e($activeRun->chunksDone) ?>/<?= e($activeRun->chunksTotal) ?> Chunks)</p>
+    <div class="button-row actions-row">
+        <?php if ($route->status === 'active'): ?>
+            <form method="post" action="/routes/<?= e($id) ?>/check" class="inline-form">
+                <input type="hidden" name="_csrf" value="<?= e($csrfToken) ?>">
+                <button type="submit">Jetzt prüfen</button>
+            </form>
+            <form method="post" action="/routes/<?= e($id) ?>/pause" class="inline-form">
+                <input type="hidden" name="_csrf" value="<?= e($csrfToken) ?>">
+                <button type="submit">Pausieren</button>
+            </form>
+            <form method="post" action="/routes/<?= e($id) ?>/rebase" class="inline-form">
+                <input type="hidden" name="_csrf" value="<?= e($csrfToken) ?>">
+                <button type="submit">Neue Referenz erstellen</button>
+            </form>
+        <?php elseif ($route->status === 'paused'): ?>
+            <form method="post" action="/routes/<?= e($id) ?>/resume" class="inline-form">
+                <input type="hidden" name="_csrf" value="<?= e($csrfToken) ?>">
+                <button type="submit">Fortsetzen</button>
+            </form>
         <?php endif; ?>
+        <a class="button" href="/routes/<?= e($id) ?>/setup">Einrichtung</a>
+    </div>
+    <?php if ($activeRun !== null): ?>
+        <p class="muted">Aktiver Lauf: <a href="/runs/<?= e($activeRun->id) ?>">#<?= e($activeRun->id) ?></a>
+            (<?= e($fmt->runStatus($activeRun->status)) ?>, <?= e($activeRun->chunksDone) ?>/<?= e($activeRun->chunksTotal) ?> Chunks)</p>
     <?php endif; ?>
 </section>
 
@@ -147,44 +142,28 @@ $id = $route->id;
     </ul>
 </section>
 
-<?php if (!$route->isDeleted()): ?>
-    <section class="card section-gap">
-        <h2>Bearbeiten</h2>
-        <form method="post" action="/routes/<?= e($id) ?>/rename" class="form">
-            <input type="hidden" name="_csrf" value="<?= e($csrfToken) ?>">
-            <label for="name">Name</label>
-            <input type="text" id="name" name="name" value="<?= e($route->name) ?>" maxlength="120" required>
-            <label for="description">Beschreibung</label>
-            <textarea id="description" name="description" rows="3" maxlength="2000"><?= e($route->description) ?></textarea>
-            <label for="interval_days">Prüfintervall in Tagen (<?= e($intervalMin) ?>–<?= e($intervalMax) ?>)</label>
-            <input type="number" id="interval_days" name="interval_days" value="<?= e($route->checkIntervalDays) ?>" min="<?= e($intervalMin) ?>" max="<?= e($intervalMax) ?>" required>
-            <div class="button-row"><button type="submit">Speichern</button></div>
-        </form>
-    </section>
+<section class="card section-gap">
+    <h2>Bearbeiten</h2>
+    <form method="post" action="/routes/<?= e($id) ?>/rename" class="form">
+        <input type="hidden" name="_csrf" value="<?= e($csrfToken) ?>">
+        <label for="name">Name</label>
+        <input type="text" id="name" name="name" value="<?= e($route->name) ?>" maxlength="120" required>
+        <label for="description">Beschreibung</label>
+        <textarea id="description" name="description" rows="3" maxlength="2000"><?= e($route->description) ?></textarea>
+        <label for="interval_days">Prüfintervall in Tagen (<?= e($intervalMin) ?>–<?= e($intervalMax) ?>)</label>
+        <input type="number" id="interval_days" name="interval_days" value="<?= e($route->checkIntervalDays) ?>" min="<?= e($intervalMin) ?>" max="<?= e($intervalMax) ?>" required>
+        <div class="button-row"><button type="submit">Speichern</button></div>
+    </form>
+</section>
 
-    <section class="card section-gap">
-        <h2>Löschen</h2>
-        <p class="muted">Die Route wird in den Papierkorb verschoben und pausiert. Laufende Prüfungen werden abgebrochen.</p>
-        <form method="post" action="/routes/<?= e($id) ?>/delete" class="form">
-            <input type="hidden" name="_csrf" value="<?= e($csrfToken) ?>">
-            <div class="button-row"><button type="submit" class="danger">In den Papierkorb</button></div>
-        </form>
-    </section>
-<?php else: ?>
-    <section class="card section-gap">
-        <h2>Papierkorb</h2>
-        <form method="post" action="/routes/<?= e($id) ?>/restore" class="form">
-            <input type="hidden" name="_csrf" value="<?= e($csrfToken) ?>">
-            <div class="button-row"><button type="submit">Wiederherstellen</button></div>
-        </form>
-        <hr>
-        <p class="muted">Endgültiges Löschen entfernt die Route mit allen Daten und der GPX-Datei unwiderruflich.
-            Zur Bestätigung den Routennamen eingeben.</p>
-        <form method="post" action="/routes/<?= e($id) ?>/purge" class="form">
-            <input type="hidden" name="_csrf" value="<?= e($csrfToken) ?>">
-            <label for="confirm_name">Routenname: <strong><?= e($route->name) ?></strong></label>
-            <input type="text" id="confirm_name" name="confirm_name" autocomplete="off" required>
-            <div class="button-row"><button type="submit" class="danger">Endgültig löschen</button></div>
-        </form>
-    </section>
-<?php endif; ?>
+<section class="card section-gap">
+    <h2>Löschen</h2>
+    <p class="muted">Endgültiges Löschen entfernt die Route mit allen Daten und der GPX-Datei unwiderruflich.
+        Laufende Prüfungen werden abgebrochen. Zur Bestätigung den Routennamen eingeben.</p>
+    <form method="post" action="/routes/<?= e($id) ?>/delete" class="form">
+        <input type="hidden" name="_csrf" value="<?= e($csrfToken) ?>">
+        <label for="confirm_name">Routenname: <strong><?= e($route->name) ?></strong></label>
+        <input type="text" id="confirm_name" name="confirm_name" autocomplete="off" required>
+        <div class="button-row"><button type="submit" class="danger">Endgültig löschen</button></div>
+    </form>
+</section>

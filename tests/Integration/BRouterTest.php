@@ -10,7 +10,6 @@ use App\Net\HttpResponse;
 use App\Net\LimitReached;
 use App\Net\NetworkException;
 use App\Routing\BRouterParser;
-use App\Routing\DataVersionProbe;
 use App\Routing\ErrorClass;
 use App\Routing\RoutingException;
 use App\Routing\RoutingRequest;
@@ -22,7 +21,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * T-BR-01..06: BRouterProvider, BRouterParser and DataVersionProbe against FakeHttpClient (no network).
+ * T-BR-01..06: BRouterProvider and BRouterParser against FakeHttpClient (no network).
  */
 final class BRouterTest extends TestCase
 {
@@ -302,147 +301,19 @@ final class BRouterTest extends TestCase
         self::assertSame(30, $e->retryAfterSeconds);
     }
 
-    /** T-BR-05 */
-    public function testTilesForBoxesOverNegativeCoordinates(): void
-    {
-        self::assertSame(['E0_N35.rd5', 'W5_N35.rd5'], DataVersionProbe::tilesFor(new BoundingBox(39.0, -2.0, 39.9, 3.0)));
-        self::assertSame(['E10_S10.rd5', 'E10_S5.rd5'], DataVersionProbe::tilesFor(new BoundingBox(-7.0, 10.0, -3.0, 12.0)));
-        self::assertSame(['W10_S5.rd5', 'W5_S5.rd5'], DataVersionProbe::tilesFor(new BoundingBox(-4.0, -9.0, -1.0, -4.0)));
-        self::assertSame(['E0_N35.rd5'], DataVersionProbe::tilesFor(new BoundingBox(39.3, 2.3, 39.9, 3.1)), 'Mallorca');
-        self::assertSame(['E0_N35.rd5'], DataVersionProbe::tilesFor(new BoundingBox(35.0, 0.0, 40.0, 5.0)), 'edges on tile borders do not add neighbours');
-        self::assertSame(['E0_N35.rd5'], DataVersionProbe::tilesFor(new BoundingBox(39.5, 2.5, 39.5, 2.5)), 'degenerate box');
-        self::assertSame(['E0_N0.rd5'], DataVersionProbe::tilesFor(new BoundingBox(0.0, 0.0, 0.0, 0.0)));
-    }
-
-    /** T-BR-05 */
-    public function testDataVersionFingerprintIsSortedAndSnapshotIsOldestMinusLag(): void
-    {
-        $h = new NetHarness();
-        $h->client
-            ->pushStatus(200, '', ['Last-Modified' => 'Thu, 14 Jan 2027 03:00:00 GMT'])
-            ->pushStatus(200, '', ['Last-Modified' => 'Wed, 13 Jan 2027 03:30:00 GMT']);
-
-        $version = $h->brouter->dataVersion(new BoundingBox(39.0, -2.0, 39.9, 3.0));
-
-        self::assertNotNull($version);
-        self::assertSame('E0_N35.rd5@2027-01-14T03:00:00Z,W5_N35.rd5@2027-01-13T03:30:00Z', $version->fingerprint);
-        self::assertNotNull($version->snapshotTime);
-        self::assertSame('2027-01-11T03:30:00Z', Time::iso($version->snapshotTime));
-
-        self::assertSame('HEAD', $h->client->requests[0]['method']);
-        self::assertSame('https://brouter.de/brouter/segments4/E0_N35.rd5', $h->client->requests[0]['url']);
-        self::assertSame('https://brouter.de/brouter/segments4/W5_N35.rd5', $h->client->requests[1]['url']);
-        self::assertSame(2, $h->usage->requests('2027-01-15', 'brouter_probe'));
-        self::assertSame(0, $h->usage->requests('2027-01-15', 'brouter'));
-    }
-
-    public function testDataVersionIsCachedForSixHours(): void
+    public function testDataVersionAndProfileHashAreDisabledInScopeReset(): void
     {
         $h = new NetHarness();
         $box = new BoundingBox(39.3, 2.3, 39.9, 3.1);
-        $h->client->pushStatus(200, '', ['Last-Modified' => 'Thu, 14 Jan 2027 03:00:00 GMT']);
-
-        $first = $h->brouter->dataVersion($box);
-        $h->clock->advance('+5 hours');
-        $second = $h->brouter->dataVersion($box);
-        self::assertEquals($first, $second);
-        self::assertSame(1, $h->client->count());
-
-        $h->clock->advance('+2 hours');
-        $h->client->pushStatus(200, '', ['Last-Modified' => 'Fri, 15 Jan 2027 03:00:00 GMT']);
-        $third = $h->brouter->dataVersion($box);
-        self::assertSame(2, $h->client->count());
-        self::assertNotNull($third);
-        self::assertSame('E0_N35.rd5@2027-01-15T03:00:00Z', $third->fingerprint);
-    }
-
-    public function testDataVersionIsNullWhenItCannotBeDetermined(): void
-    {
-        $box = new BoundingBox(39.3, 2.3, 39.9, 3.1);
-
-        $missingHeader = new NetHarness();
-        $missingHeader->client->pushStatus(200);
-        self::assertNull($missingHeader->brouter->dataVersion($box));
-
-        $notFound = new NetHarness();
-        $notFound->client->pushStatus(404);
-        self::assertNull($notFound->brouter->dataVersion($box));
-
-        $network = new NetHarness();
-        $network->client->push(new NetworkException('down'));
-        self::assertNull($network->brouter->dataVersion($box));
-
-        $limited = new NetHarness(['limits' => ['brouter_probe_per_day' => 0]]);
-        self::assertNull($limited->brouter->dataVersion($box));
-        self::assertSame(0, $limited->client->count());
-
-        $disabled = new NetHarness(['brouter' => ['segments_url' => null]]);
-        self::assertNull($disabled->brouter->dataVersion($box));
-        self::assertSame(0, $disabled->client->count());
-    }
-
-    /** T-BR-06 */
-    public function testProfileHashIsNullOn404AndNotAnError(): void
-    {
-        $h = new NetHarness();
-        $h->client->pushStatus(404, 'Not found');
-
-        self::assertNull($h->brouter->profileHash('nonexistent'));
-        self::assertSame('https://brouter.de/brouter/profiles2/nonexistent.brf', $h->client->requests[0]['url']);
-
-        // the negative answer is cached as well
-        self::assertNull($h->brouter->profileHash('nonexistent'));
-        self::assertSame(1, $h->client->count());
-        self::assertSame(0, $h->state->get('brouter')->consecutiveFailures);
-    }
-
-    public function testProfileHashIsSha256OfTheBodyAndCachedFor24Hours(): void
-    {
-        $h = new NetHarness();
-        $profile = "---context:global\nassign downhillcost 60\n";
-        $h->client->pushStatus(200, $profile);
-
-        self::assertSame(hash('sha256', $profile), $h->brouter->profileHash('fastbike'));
-        $h->clock->advance('+23 hours');
-        self::assertSame(hash('sha256', $profile), $h->brouter->profileHash('fastbike'));
-        self::assertSame(1, $h->client->count());
-
-        $h->clock->advance('+2 hours');
-        $h->client->pushStatus(200, $profile . '# changed');
-        self::assertSame(hash('sha256', $profile . '# changed'), $h->brouter->profileHash('fastbike'));
-        self::assertSame(2, $h->client->count());
-    }
-
-    public function testProfileHashRejectsBadNamesAndTechnicalErrors(): void
-    {
-        $h = new NetHarness();
-        self::assertNull($h->brouter->profileHash('../etc/passwd'));
-        self::assertNull($h->brouter->profileHash(''));
-        self::assertSame(0, $h->client->count());
-
-        $h->client->pushStatus(500);
+        self::assertNull($h->brouter->dataVersion($box));
         self::assertNull($h->brouter->profileHash('fastbike'));
-        $h->clock->advance('+10 seconds');
-        $h->client->pushStatus(200, 'x');
-        self::assertSame(hash('sha256', 'x'), $h->brouter->profileHash('fastbike'), 'a technical error is not cached');
+        self::assertSame(0, $h->client->count());
     }
 
     public function testLimitReachedIsAvailableToCallersThatUsePoliteHttpDirectly(): void
     {
-        $h = new NetHarness(['limits' => ['overpass_per_day' => 0]]);
+        $h = new NetHarness(['limits' => ['brouter_per_day' => 0]]);
         $this->expectException(LimitReached::class);
-        $h->http->request('overpass', 'overpass', 'POST', 'https://overpass.test/api', [], 'data=x');
-    }
-
-    public function testHttpCacheRoundTripsArbitraryText(): void
-    {
-        $h = new NetHarness();
-        $value = "line1\nline2 \u{00e4}\u{00f6}\u{00fc} \0 binary";
-        $h->cache->put('k', 'label', $value, $h->clock->now(), 60);
-
-        self::assertSame($value, $h->cache->get('k', $h->clock->now()));
-        self::assertNull($h->cache->get('other', $h->clock->now()));
-        self::assertNull($h->cache->get('k', $h->clock->now()->modify('+61 seconds')));
-        self::assertSame(1, $h->cache->purgeExpired($h->clock->now()->modify('+61 seconds')));
+        $h->http->request('brouter', 'brouter', 'GET', 'https://brouter.test/api');
     }
 }

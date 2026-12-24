@@ -1,6 +1,9 @@
 # OSM Route Monitor – Machbarkeitsaudit
 
-Stand: 2026-12-16 · Status: verbindlich für die Implementierung (MVP)
+Stand: 2026-12-24 (Block R0) · Status: Zielstand, Entwurf bis zur Abnahme von R0
+
+> Verbrauch, Datenstand, Freigabebedingungen und Risiken wurden nach Re-Audit und Architekturreview neu gefasst. Angaben zu fremden Diensten stammen weiter vom 2026-12-16 und wurden für R0 nicht erneut abgerufen.
+
 Verwandte Dokumente: [SPECIFICATION.md](SPECIFICATION.md) · [ARCHITECTURE.md](ARCHITECTURE.md) · [TEST_PLAN.md](TEST_PLAN.md) · [../AGENTS.md](../AGENTS.md)
 
 ---
@@ -12,9 +15,9 @@ Verwandte Dokumente: [SPECIFICATION.md](SPECIFICATION.md) · [ARCHITECTURE.md](A
 | Technisch machbar auf ALL-INKL Shared Hosting mit PHP 8 + SQLite + HTTP-Cron? | **Ja**, mit zeitlich gestückelter, fortsetzbarer Abarbeitung („Work Slices“) je Cron-Aufruf. |
 | BRouter als Routing-Engine sinnvoll? | **Ja.** Ein Request kann beliebig viele Stützpunkte enthalten, das Profil `fastbike` ist ein Rennradprofil, die GeoJSON-Antwort enthält Way-Tags pro Abschnitt. |
 | Ist automatisierte Nutzung des öffentlichen brouter.de **erlaubt**? | **Nicht ausdrücklich geregelt.** Es gibt weder eine Nutzungsrichtlinie noch ein Verbot. Der Server ist community-finanziert (FOSSGIS). → Nutzung nur in sehr geringem Umfang, identifizierbar, sequentiell, **nach vorheriger Rückfrage beim Betreiber** (siehe §2.3). |
-| API-Verbrauch | Mallorca 312: ca. **7 BRouter-Requests pro Woche** (0, wenn sich die Routingdaten nicht geändert haben). 10 lange Routen: **≤ 70 Requests pro Woche**. Overpass/OSM-API nur bei Abweichungen. |
+| API-Verbrauch | Mallorca 312: **mindestens 7 Routing-Requests je Prüfung**, bei dichteren Stützpunkten bis 15. Neun Routen: 63 bis 135 je Woche **ohne** Wiederholungen, manuelle Prüfungen und Setups. Technisch begrenzt auf 150 je sieben Tage und 50 je Tag (§3, geplant R5/R6). |
 | Größte Risiken | (1) fehlende ausdrückliche Erlaubnis für brouter.de, (2) unbekanntes HTTP-Timeout der ALL-INKL-Cronjobs und `max_execution_time`, (3) False Positives durch Snapping und Profiländerungen, (4) Unschärfe der Changeset-Zuordnung. |
-| Empfehlung | **GO mit Bedingungen** (siehe §9). |
+| Empfehlung | **GO für den Umbau blockweise, NO-GO für den Produktivbetrieb** bis zu den Toren in §9. |
 
 ---
 
@@ -50,7 +53,7 @@ Quelle für die API: Javadoc in `ServerHandler.java` (https://github.com/abrensc
 - Default `maxRunningTime` 60 s pro Request (Doku http_server.md: https://github.com/abrensch/brouter/blob/master/docs/developers/http_server.md).
 - Profile im Repo (`misc/profiles2`, https://github.com/abrensch/brouter/tree/master/misc/profiles2): u. a. `fastbike.brf` und `fastbike-verylowtraffic.brf` (Rennrad). `fastbike` hat konfigurierbare Parameter (`allow_ferries`, `consider_traffic=0.1`, `consider_elevation`, `considerTurnRestrictions=true`, `correctMisplacedViaPoints=false`, …).
 - Datenaktualität: README „Segments files from the whole planet are generated weekly“; brouter.de-Startseite „automatic weekly updates“; brouter.damsy.net „usually updated daily“; bikerouter.de nennt „vier- bis fünfmal täglich“ für seine eigene Instanz. Am 2026-12-16 trugen alle Dateien in https://brouter.de/brouter/segments4/ das Datum 16-Dec-2026 01:03. Laut https://brouter.de/brouter/online.html liegt der Kartenstand ca. 2 Tage vor dem Dateizeitstempel; Zeitstempel sind in CET (Markerdatei `0_timestamps_are_map_snapshot_time_in_CET_timezone`).
-  → **Die Aktualisierungsfrequenz ist widersprüchlich dokumentiert. Das Tool liest den Datenstand daher selbst aus** (HEAD auf die relevante `.rd5`-Kachel, §4.4) und plant nichts fest ein. Fehlende oder unklare Zeitstempel → kein Skip (SPECIFICATION §8.3).
+  → **Die Aktualisierungsfrequenz ist widersprüchlich dokumentiert. Das Tool liest den Datenstand daher selbst aus** (HEAD auf die relevante `.rd5`-Kachel, §4.4) und plant nichts fest ein. Ein Zeitstempel ist nur ein Hinweis: Er beweist weder, welcher Kartenstand eine Antwort erzeugt hat, noch dass mehrere Antworten denselben benutzt haben (SPECIFICATION §8.3).
 
 ### 2.2 Bewertung „Keine eigene Routing-Engine“
 
@@ -76,46 +79,68 @@ Die Annahme ist **richtig und notwendig**: BRouter ist Java und braucht einen da
 | Betreiber | Arndt Brenschede (BRouter-Autor), Infrastruktur von FOSSGIS e.V. finanziert |
 | Kontakt | Google Group `osm-android-bikerouting`, Matrix `#brouter` (OFTC) |
 
-**Bewertung:** Fehlen einer Regel ist keine Erlaubnis. Der Verbrauch dieses Tools (≤ 70 Requests/Woche, ≤ 50 km je Request) liegt jedoch deutlich unter dem, was ein einziger interaktiver brouter-web-Nutzer beim Planen einer Tour erzeugt (jede Wegpunktverschiebung = 1 Request). Deshalb:
+**Bewertung:** Fehlen einer Regel ist keine Erlaubnis. Der Verbrauch ist klein, aber kein Argument für eine Erlaubnis; ein Vergleich mit einzelnen interaktiven Nutzern ist nicht belegt. Deshalb:
 
-1. **Vor Produktivbetrieb** eine kurze Anfrage an den Betreiber (Google Group oder Matrix) mit User-Agent, erwartetem Volumen und Zweck. **Das ist eine Go-Bedingung**, kein Blocker für die Implementierung.
-2. Technische Pflichtmaßnahmen: identifizierender User-Agent mit Kontakt-URL, strikt sequentiell, ≥ 5 s Pause, ≤ 50 km pro Request, Skip bei unverändertem Datenstand, harte Tages-/Wochen-Limits, Circuit Breaker (Spezifikation §9).
+1. **Vor Produktivbetrieb** eine kurze Anfrage an den Betreiber (Google Group oder Matrix) mit User-Agent, erwartetem Volumen und Zweck. **Das ist Tor G2**: Ohne ausdrückliche Zustimmung gibt es keine regelmäßigen echten Anfragen; ausbleibende Antwort ist keine Zustimmung. Für den Umbau selbst ist es kein Hindernis. Die Anfrage nennt die Höchstwerte aus §3.4, nicht nur den Normalfall.
+2. Technische Pflichtmaßnahmen: identifizierender User-Agent mit Kontakt-URL, strikt sequentiell, ≥ 5 s Pause ab Ende der letzten Anfrage, ≤ 50 km pro Request, harte Tages- und Wochenmengen, Schutzschalter (Arch §3, §7).
 3. Bei Ablehnung: Basis-URL auf eigene oder andere Instanz umstellen – keine Codeänderung nötig.
 
 ---
 
 ## 3. API-Verbrauch
 
-### 3.1 Annahmen (Standardwerte aus [SPECIFICATION.md §12](SPECIFICATION.md))
+Planwerte für den Zielstand. Heute gelten im Code noch 150 Routing-Anfragen je Tag und **keine** Wochengrenze; das wären bis zu 1 050 je Woche, zuzüglich 50 Proben je Tag. Alle Grenzen sind eigene Vorschläge und von keinem Betreiber bestätigt.
 
-- Stützpunktabstand Ziel 5 km (`waypoint_spacing_m = 5000`).
-- Pro BRouter-Request max. 50 km Referenzlänge (`chunk_max_length_m = 50000`) und max. 15 Stützpunkte.
-- Pause zwischen externen Requests 5 s.
-- Pro Prüflauf 1 HEAD-Request auf die `.rd5`-Kachel(n) (Mallorca liegt vollständig in `E0_N35.rd5`) und max. 1 Profil-Download pro 24 h (gecacht).
+### 3.1 Tatsächliche Chunks
 
-### 3.2 Mallorca 312 (≈ 312 km Rundkurs)
+Ein Chunk hat höchstens 15 Stützpunkte und 50 km. Bei 312 km:
 
-| Vorgang | BRouter | Sonstige | Häufigkeit |
-|---|---|---|---|
-| Ersteinrichtung (pass 0 + Projektion/Verfeinerung pass 1 + optional pass 2, siehe SPECIFICATION §5.3) | 7 + 7 + ≤ 7 = **≤ 21** | 1 HEAD, 1 Profil | einmalig |
-| Wöchentliche Prüfung, Daten geändert | **`ChunkPlanner` → 7** (nicht nur ⌈312/50⌉; bei 64 Stützpunkten limitiert 15 Punkte/Request) | 1 HEAD | 1×/Woche |
-| Wöchentliche Prüfung, Datenstand unverändert | **0** | 1 HEAD | – |
-| Abweichung erkannt | 0 | **1 Overpass** je neuer Abweichung, ≤ 5 OSM-API-Changeset-Abfragen (dauerhaft gecacht) | selten |
-| Manuelle Prüfung | 7 | 1 HEAD | max. 2/Tag/Route |
+| Stützpunkte | 64 | 71 | 101 | 127 | 151 | 181 | 211 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Chunks | 7 | 7 | 8 | 9 | 11 | 13 | 15 |
 
-Jahresbedarf regulär: 52 × 7 = **364 BRouter-Requests** (~ 1 pro Tag). Datenvolumen pro Request (50 km GeoJSON inkl. `messages`) geschätzt 100–200 KB, gzip ~ 30–50 KB → **< 20 MB/Jahr**.
+Verfeinerung und eigene Punkte erhöhen die Zahl. Gerechnet wird deshalb mit den Chunks der bestätigten Referenz, nie mit „Länge / 50 km“.
 
-### 3.3 Zehn lange Rennradrouten (Worst Case: alle 312 km)
+### 3.2 Was Anfragen verursacht
 
-| Größe | Wert |
-|---|---|
-| BRouter pro Woche (regulär) | 10 × 7 = **70** (verteilt über individuelle Prüftermine → ~10/Tag) |
-| BRouter pro Jahr | ~ 3 640 |
-| Manuelle Prüfungen (hartes Limit global 10/Tag) | ≤ 70 zusätzliche Requests/Tag im Extremfall, realistisch ≈ 0–14 |
-| Overpass | ≈ Anzahl neuer Abweichungen; erwartet < 5/Woche; Limit 20/Tag. Overpass-Richtwert: < 10 000 Requests und < 1 GB pro Tag (https://dev.overpass-api.de/overpass-doc/en/preface/commons.html) |
-| OSM-API | ≤ 5 Changeset-Metadaten je neuer Abweichung, Limit 20/Tag |
+| Vorgang | Routing | Weitere |
+|---|---|---|
+| Reguläre Prüfung | alle Chunks, immer | 1 Probe je Kachel, 1 Profil; bei neuen oder geänderten Abweichungen dieselben am Ende noch einmal |
+| Folgeprüfung nach technischer Lücke | alle Chunks, höchstens zweimal | wie oben |
+| Setup | alle Chunks je Durchgang, 1–3 Durchgänge, bei widersprüchlichen Daten einmal neu | Proben am Anfang und Ende |
+| Manuelle Prüfung | alle Chunks | wie regulär |
+| Wiederholung | bis 3 Versuche je Chunk | – |
+| Unbekannter Ausgang | zählt als Anfrage und wird wiederholt | – |
+| Abweichung | – | 1 Overpass, bis 5 Changesets, je bis 3 Versuche |
+| Hosting-Prüfung | wenige, einzeln ausgelöst | zählt mit |
 
-Vergleich: Overpass-Server leisten ~1 Mio. Requests/Tag (Commons-Seite). Der Verbrauch ist in allen Fällen vernachlässigbar, **sofern die harten Limits technisch erzwungen werden.**
+### 3.3 Last
+
+| Fall | Routing je Woche |
+|---|---:|
+| Mallorca 312 allein, 7 bis 15 Chunks | 7–15 |
+| neun Routen, 7 / 8 / 15 Chunks, ohne Störung | 63 / 72 / 135 |
+| neun Routen à 7, im Mittel 5 % technische Fehler | rund 66 |
+| neun Routen à 7, jeder Chunk dreimal | 189, wird durch die Wochenmenge begrenzt |
+| Setup einer Route à 7 Chunks | einmalig 7, 14 oder 21, mit Neustart bis 42 |
+
+63 ist also ein Normalfall und **keine** Obergrenze. Simulation über 6 bis 52 Wochen mit neun Routen à 8 Chunks: höchstens 82 in sieben Tagen ohne Störung, 98 bei 20 % Fehlern, 138 mit dauernden manuellen Wünschen und wöchentlichem Setup. Reguläre Prüfungen liefen dabei spätestens nach 7,15 Tagen, bei 48 h Ausfall nach 8,99 Tagen. Das ist eine Simulation der Regeln, keine Messung der Anwendung.
+
+### 3.4 Technische Höchstmengen (geplant, R5/R6)
+
+| Dienst | je UTC-Tag | je 7 Tage rollend | Pause |
+|---|---:|---:|---:|
+| BRouter Routing | 50 | 150 | 5 s |
+| BRouter Proben | 20 | 60 | 5 s, gemeinsam |
+| **BRouter-Host zusammen** | **70** | **210** | |
+| Overpass | 20 | 60 | 10 s |
+| OSM-API | 20 | 60 | 2 s |
+
+- Eine Route wird nur aufgenommen, wenn Σ Chunks × 7 / Intervall × 1,1 ≤ 125 bleibt: 9 × 8 und 7 × 15 passen, 8 × 15 nicht. **Neun Routen mit je 15 Chunks sind bei wöchentlicher Prüfung also nicht möglich**; Auswege sind weniger Stützpunkte, längere Abstände oder eine höhere, vom Betreiber zugestimmte Menge.
+- Verkürzte Intervalle vor der Veranstaltung (§7) zählen entsprechend mehr.
+- Ist die Menge erschöpft, warten reguläre Prüfungen sichtbar; manuelle und Setups werden mit Termin abgelehnt.
+- Nach einer Wiederherstellung bleiben die Zähler erhalten; ist auch die Kontrolldatenbank verloren, gilt die Menge zunächst als verbraucht.
+- Öffentliche Overpass-Richtwerte (< 10 000 Requests und < 1 GB je Tag, https://dev.overpass-api.de/overpass-doc/en/preface/commons.html) werden weit unterschritten.
 
 ---
 
@@ -149,20 +174,22 @@ BRouter bindet jeden Stützpunkt an das nächstgelegene routbare Wegstück an (`
 - Mindestabstand 100 m zu Selbstkreuzungen und Stellen, an denen der eigene Track in < 40 m Abstand verläuft (Parallelführung, Hin-und-zurück).
 - Pro Prüfung wird für jeden Stützpunkt der Abstand zur aktuellen Route gemessen; Sprung > 15 m ist ein eigenes Signal („Stützpunkt springt auf anderen Weg“).
 
-### 4.4 Ressourcen: „nichts tun, wenn sich nichts ändern kann“
+### 4.4 Kein Überspringen, keine Wiederverwendung
 
-Bei identischem Datenstand (`Last-Modified` der `.rd5`-Kacheln, vollständig und eindeutig), gleichem Profil-Hash und unveränderter Engine-Version **gegenüber der Referenz** (aus dem letzten gespeicherten Lauf, nicht per Extra-Request) ist das Ergebnis deterministisch identisch → Prüfung wird **ohne Routing-Requests** als „unverändert (Datenstand gleich)“ abgeschlossen (SPECIFICATION §8.3). Die Engine-Version (`creator`) kommt aus Routing-Antworten und liegt in Referenz und `check_runs` vor; unklarer Datenstand → kein Skip.
+Die frühere Annahme „gleicher Zeitstempel, gleiches Profil und gleiche Engine ergeben sicher dasselbe Ergebnis“ ist **verworfen**. Die Kachelzeit wird getrennt von der Routingantwort gelesen, der Server kann dazwischen wechseln, und die Antwort nennt ihren Kartenstand nicht. Das Re-Audit hat gezeigt, dass daraus falsche Entwarnungen und gemischte Referenzen entstehen.
+
+Deshalb routet jede Prüfung und jeder Setup-Durchgang vollständig neu. Das kostet Anfragen, die §3.4 begrenzt. Ob alle Chunks zu **einem** Kartenstand gehören, bleibt mit heutigen BRouter-Antworten meist unbekannt und wird so angezeigt. Eine Referenz mit unbekanntem Stand darf der Nutzer nach Hinweis bestätigen, eine nachweislich widersprüchliche nicht.
 
 ### 4.5 Geometrievergleich
 
-Verschiedene Punktdichten werden durch **Resampling auf 10 m** neutralisiert. Metrik: **ordnungstreue (fortschrittsbeschränkte) Punkt-zu-Polylinie-Distanz** in einer lokalen äquidistanten Projektion, beidseitig (Referenz→Aktuell und Aktuell→Referenz). Reine Hausdorff-Distanz ist ungeeignet, weil sie bei Rundkursen, Kreuzungen und Hin-und-zurück-Abschnitten falsch zuordnet; Fréchet/DTW sind für 30 000 Punkte in PHP zu teuer. Die fortschrittsbeschränkte Suche ist O(n) mit kleinem Fenster und für Rundkurse und Selbstkreuzungen robust. Details: Spezifikation §6.
+Verschiedene Punktdichten werden durch **Resampling auf 10 m** neutralisiert. Verfahren (R7): **streng fortschreitende Zuordnung mit dem größten Gewinn** in einer lokalen äquidistanten Projektion (Arch §6). Die bisherige schrittweise Suche mit Fenster übersah Stichfahrten und lieferte je Richtung andere Ergebnisse. Reine Hausdorff-Distanz ist ungeeignet, weil sie bei Rundkursen, Kreuzungen und Hin-und-zurück-Abschnitten falsch zuordnet; Fréchet/DTW sind für 30 000 Punkte in PHP zu teuer. Im Prototyp brauchte das neue Verfahren für 312 km 0,8 bis 3,5 s und höchstens 68 MB; viele gleiche Runden oder Routen über 400 km überschreiten den Rahmen von 128 MB und werden kontrolliert abgelehnt. Messungen in der Anwendung und auf dem Hosting fehlen noch (G1).
 
 Harmlose Geometriekorrekturen (Straße um 5–20 m verschoben, Kreisverkehr neu gezeichnet) bleiben unter der Schwelle 25 m bzw. werden über Hysterese (25 m/12 m), Mindestlänge 50 m und die Klasse „geometry_shift“ getrennt (keine E-Mail).
 
 ### 4.6 Ursachenermittlung
 
 - BRouter liefert keine Way-IDs. Overpass `[adiff:"T1","T2"]` liefert für einen Bounding-Box-Ausschnitt alle geänderten, neu angelegten und **gelöschten** Wege/Knoten inkl. alter und neuer Version, Metadaten (Changeset-ID, Nutzer, Zeit) und mit `out geom meta` die Geometrie (https://dev.overpass-api.de/overpass-doc/en/analysis/museum.html, https://wiki.openstreetmap.org/wiki/Overpass_API/Overpass_QL). Gelöschte Elemente erscheinen mit `visible="false"`.
-- Zeitfenster: T1 = Datenstand des letzten unauffälligen Laufs minus 3 Tage Sicherheitsmarge, T2 = Datenstand des aktuellen Laufs. Die Unschärfe ergibt sich aus „Kartenstand ca. 2 Tage vor Dateizeitstempel“ (online.html).
+- Zeitfenster: T1 = geschätzter Datenstand des letzten Laufs, in dem **dieser Abschnitt** unauffällig war, minus 3 Tage Sicherheitsmarge, T2 = Datenstand des aktuellen Laufs. Die Unschärfe ergibt sich aus „Kartenstand ca. 2 Tage vor Dateizeitstempel“ (online.html).
 - Changeset-Kommentare: OSM-API `GET /api/0.6/changeset/#id` (https://wiki.openstreetmap.org/wiki/API_v0.6), dauerhaft gecacht (geschlossene Changesets sind unveränderlich).
 - **Grenzen:** (a) Mehrere Änderungen im Zeitfenster → nur Rangliste von Kandidaten, keine eindeutige Ursache; (b) Ursache kann außerhalb der Bounding Box liegen (z. B. Abbiegeverbot-Relation, Fähre, Brücke weit entfernt, die eine *Alternative* attraktiv machte); (c) Profiländerungen haben keine OSM-Ursache; (d) Overpass-Attic-Daten können Lücken haben. Das Tool formuliert deshalb stets „mögliche Ursache“, nie „Ursache“.
 
@@ -215,13 +242,13 @@ Detailliert in [ARCHITECTURE.md §9](ARCHITECTURE.md). Kernpunkte:
 - GPX: Größenlimit, `DOCTYPE` wird abgelehnt (XXE), Punktlimit, gespeichert unter generiertem Namen außerhalb des Webroots.
 - SSRF ausgeschlossen: Ziel-URLs ausschließlich aus Konfigurationsdatei, keine nutzergesteuerten URLs.
 - Cron-Endpoint: Secret-Token (konstantzeitiger Vergleich) + optional KAS-Verzeichnisschutz; manuelle Prüfungen nur eingeloggt + CSRF + Rate-Limit.
-- Prozesssperre über SQLite-Lease (Tabelle `locks`).
+- Prozesssperre über SQLite-Lease (Tabelle `locks`), geplant dazu eine Dateisperre je fremdem Host (ADR-20).
 
 ---
 
 ## 7. Datenaktualität und Zeitversatz
 
-Kette: OSM-Edit → (Stunden bis Tage) → BRouter-Segmentdatei (Kartenstand ≈ Zeitstempel − 2 Tage) → wöchentliche Prüfung. Eine Abweichung erscheint also **2–14 Tage** nach dem verursachenden Edit, eine Korrektur ebenso spät. Für die Mallorca 312 (April 2027) bedeutet das: Letzte sinnvolle Korrekturen sollten **≥ 3 Wochen vor dem Event** in OSM stehen, damit Prüfung und Bestätigung noch greifen. Es wird empfohlen, die Prüffrequenz in den letzten 6 Wochen vor dem Event manuell zu erhöhen (Konfiguration `check_interval_days` pro Route, Untergrenze 2 Tage).
+Kette: OSM-Edit → (Stunden bis Tage) → BRouter-Segmentdatei (Kartenstand ≈ Zeitstempel − 2 Tage) → wöchentliche Prüfung. Eine Abweichung erscheint also **2–14 Tage** nach dem verursachenden Edit, eine Korrektur ebenso spät. Für die Mallorca 312 (April 2027) bedeutet das: Letzte sinnvolle Korrekturen sollten **≥ 3 Wochen vor dem Event** in OSM stehen, damit Prüfung und Bestätigung noch greifen. Die Prüffrequenz lässt sich in den letzten 6 Wochen vor dem Event manuell erhöhen (`check_interval_days` pro Route, Untergrenze 2 Tage), soweit die Wochenmenge reicht: 7 Chunks alle 2 Tage belegen rund 27 der 125 planbaren Anfragen.
 
 Hinweis: Routing-Apps der Teilnehmer (Garmin, Komoot, …) nutzen andere Engines und Datenstände. Das Tool prüft **OSM-Datenqualität über BRouter als Sonde**, nicht das Verhalten jedes Navigationsgeräts.
 
@@ -229,10 +256,10 @@ Hinweis: Routing-Apps der Teilnehmer (Garmin, Komoot, …) nutzen andere Engines
 
 ## 8. Vorab-Verifikation (Implementierungsschritt 0, „Spike“)
 
-Diese Punkte sind keine Blocker für die Spezifikation, müssen aber **vor** Schritt 1 der Implementierung auf dem echten Hosting geprüft werden. Ein einmaliges Skript `tools/smoke_test.php` (siehe ARCHITECTURE §11) prüft:
+Diese Prüfung auf dem echten Hosting steht noch **aus** (G1). Sie blockiert den internen Umbau nicht, aber jeden Produktivbetrieb. Zielumfang der Hosting-Prüfung: Arch §10.1 (R11). Das vorhandene Skript `tools/smoke_test.php` (siehe ARCHITECTURE §11) prüft:
 
 1. PHP-Version ≥ 8.1, Erweiterungen `pdo_sqlite`, `curl`, `openssl`, `json`, `libxml`/`xmlreader`, `mbstring`.
-2. Schreibrechte im `data/`-Verzeichnis außerhalb des Webroots; `flock()` funktioniert.
+2. Schreibrechte im `data/`-Verzeichnis außerhalb des Webroots; `flock()` funktioniert, auch **zwischen zwei Prozessen** (Voraussetzung für ADR-20).
 3. HTTPS-GET auf `https://brouter.de/brouter?lonlats=2.6502,39.5696|2.7,39.6&profile=fastbike&alternativeidx=0&format=geojson` (2 Punkte in Palma) → 200 + GeoJSON.
 4. HEAD auf `https://brouter.de/brouter/segments4/E0_N35.rd5` → `Last-Modified` vorhanden, kein Body.
 5. GET auf `https://brouter.de/brouter/profiles2/fastbike.brf` → 200 (Profil-URL ist **nicht primärdokumentiert**; falls 404, Profil-Hash-Überwachung deaktivieren).
@@ -253,26 +280,34 @@ Diese Punkte sind keine Blocker für die Spezifikation, müssen aber **vor** Sch
 | R5 | Profil- oder Engine-Update erzeugt viele Abweichungen gleichzeitig | mittel | niedrig–mittel | Engine-Version und Profil-Hash überwachen, Hinweis in Meldung, „Neue Referenz erstellen“ |
 | R6 | Changeset-Zuordnung falsch oder leer (Ursache außerhalb BBox, Overpass-Attic-Lücken, Zeitunschärfe ±2 Tage) | hoch | niedrig | Nur „mögliche Ursache“, Rangliste mit Begründungen, Links für manuelle Analyse |
 | R7 | Datenverzug: Korrektur erscheint erst 2–14 Tage später | sicher | mittel (Event-Termin) | Referenz bis Ende Januar 2027, Intervall vor Event verkürzbar (min. 2 Tage) |
-| R8 | SQLite auf Netzwerkspeicher (Locking) | niedrig | mittel | `journal_mode=DELETE`, ein Schreiber durch Lease, tägliche Sicherung + Integritätsprüfung |
+| R8 | SQLite oder `flock` auf Netzwerkspeicher unzuverlässig | niedrig | hoch | Zwei-Prozess-Prüfung in G1; ohne verlässliche Sperren keine Freigabe |
 | R9 | Unklare GeoJSON-Details (`Distance`-Semantik), Overpass-adiff-Struktur, Profil-URL | mittel | niedrig | Smoke-Test, echte Fixtures, Tests für beide Varianten |
 | R10 | OSM-API-Policy („nicht für Read-only-Projekte“) | niedrig | niedrig | ≤ 20 Abrufe/Tag, dauerhaft gecacht, abschaltbar |
+| R11 | Overpass braucht länger als die im Aufruf verfügbaren 20 s | mittel | niedrig | Ursache bleibt „unbekannt“; Wert nach G1/G3 anpassen |
+| R12 | Gemischte Kartenstände in einem Lauf bleiben unerkannt | mittel | mittel | sichtbare Kennzeichnung, zweite Probe, Neustart des Setups bei Widerspruch |
+| R13 | Stromausfall oder Absturz des Servers während einer Umschaltung | niedrig | hoch | keine Zusage möglich; Sicherung herunterladen |
 
-**Blocker:** Derzeit **keine** harten Blocker für die Implementierung. Bedingte Blocker für den Produktivbetrieb sind G1 (Hosting-Smoke-Test) und G2 (brouter.de-Anfrage), siehe §9.
+**Blocker:** Der interne Umbau hat keine externen Blocker. Der Produktivbetrieb ist durch G1 bis G5 **und** die offenen Auditbefunde blockiert, siehe §9.
 
 ---
 
 ## 9. Go-/No-Go-Empfehlung
 
-**GO für die Implementierung**, unter folgenden Bedingungen:
+**GO** für den Umbau, Block für Block nach [REAUDIT_IMPLEMENTATION_PLAN.md](REAUDIT_IMPLEMENTATION_PLAN.md) und jeweils erst nach unabhängiger Freigabe. **NO-GO** für Produktivbetrieb, echten Cron und regelmäßige Anfragen.
 
-| # | Bedingung | Art |
+| Tor | Nachweis | Blockiert |
 |---|---|---|
-| G1 | Smoke-Test (§8) auf dem Zieltarif bestanden; insbesondere PDO_SQLITE, cURL/TLS, Cron per HTTP. | Vor Implementierungsschritt 1 |
-| G2 | Anfrage an brouter.de-Betreiber (Google Group/Matrix) gestellt; **vor Aktivierung des Cronjobs** keine ablehnende Antwort. Bei Ablehnung: andere BRouter-Instanz mit Zustimmung oder eigener BRouter auf VPS. | Vor Produktivbetrieb |
-| G3 | Harte Limits und Circuit Breaker (SPECIFICATION §9) sind implementiert und getestet. | Abnahmekriterium |
-| G4 | Referenzroute der Mallorca 312 spätestens **Ende Januar 2027** bestätigt, damit ≥ 10 Prüfzyklen bis zum Event laufen. | Zeitplan |
+| G1 | Hosting-Prüfung auf dem Zieltarif: PHP, SQLite, Sperren zwischen Prozessen, Laufzeit, Speicher mit voller Route, Webroot, Mailempfang | Produktivbetrieb |
+| G2 | **Ausdrückliche Zustimmung** des BRouter-Betreibers zu den Höchstwerten in §3.4. Bei Ablehnung: andere Instanz mit Zustimmung oder eigener BRouter | jede regelmäßige echte Anfrage |
+| G3 | echter KAS-Cron: Überlappung, harter Abbruch, Laufzeitgrenze | Produktivbetrieb |
+| G4 | freigegebene echte Overpass- und OSM-Antworten | Ursachensuche |
+| G5 | echte Mallorca-312-GPX und Sichtprüfung | fachliche Abnahme |
 
-**No-Go-Kriterien** (Implementierung anhalten): PDO_SQLITE nicht verfügbar **und** MariaDB-Umstieg nicht gewünscht; ausgehende HTTPS-Verbindungen blockiert; Cron-Aufrufe brechen bereits nach < 10 s ab.
+Interne Bedingung: alle 35 Auditbefunde unabhängig bestätigt (R13). Zeitplan: Referenz der Mallorca 312 spätestens **Ende Januar 2027**, damit noch rund zehn Prüfungen vor der Veranstaltung laufen. Dieser Termin ist angesichts des Umfangs (Plan §7) gefährdet; er rechtfertigt keine Abkürzung der Freigaben.
+
+Die Kennungen G3 und G4 bedeuteten bis zum 2026-12-23 etwas anderes (Limits im Code, Zeitplan) und sind hier neu belegt.
+
+**No-Go-Kriterien:** PDO_SQLITE nicht verfügbar; `flock` oder SQLite-Sperren zwischen Prozessen unzuverlässig; ausgehende HTTPS-Verbindungen blockiert; Aufrufe brechen bereits nach < 10 s ab.
 
 ---
 

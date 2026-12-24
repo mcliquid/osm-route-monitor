@@ -5,8 +5,6 @@ declare(strict_types=1);
 namespace App\Tests\Support;
 
 use App\App\Config;
-use App\Attribution\AttributionService;
-use App\Attribution\OsmApiClient;
 use App\Compare\CompareConfig;
 use App\Db\Database;
 use App\Db\Migrator;
@@ -27,19 +25,14 @@ use App\Net\CircuitBreaker;
 use App\Net\NetPolicy;
 use App\Net\PoliteHttp;
 use App\Net\UsageLimiter;
-use App\Notify\FeedBuilder;
 use App\Notify\Notifier;
-use App\Ops\Exporter;
 use App\Ops\Maintenance;
 use App\Planning\ChunkConfig;
 use App\Planning\PlannerConfig;
 use App\Repository\ApiUsageRepository;
-use App\Repository\AttributionRepository;
-use App\Repository\ChangesetRepository;
 use App\Repository\ChunkRepository;
 use App\Repository\DeviationRepository;
 use App\Repository\FindingRepository;
-use App\Repository\HttpCacheRepository;
 use App\Repository\LockRepository;
 use App\Repository\MaintenanceRepository;
 use App\Repository\ManualCheckRepository;
@@ -60,7 +53,7 @@ use App\Support\SeededRandom;
 use App\Support\Time;
 
 /**
- * Full domain object graph for SPECIFICATION steps 6–11 tests (no HTTP Kernel wiring required).
+ * Full domain object graph for job and ops tests (no HTTP Kernel wiring required).
  */
 final class JobHarness
 {
@@ -84,27 +77,21 @@ final class JobHarness
     public readonly ChunkRepository $chunks;
     public readonly DeviationRepository $deviations;
     public readonly FindingRepository $findingsRepo;
-    public readonly AttributionRepository $attributionsRepo;
-    public readonly ChangesetRepository $changesets;
     public readonly NotificationRepository $notifications;
     public readonly ManualCheckRepository $manualChecks;
     public readonly LockRepository $locks;
     public readonly MaintenanceRepository $maintenanceRepo;
     public readonly ProviderStateRepository $providerStates;
     public readonly ApiUsageRepository $usage;
-    public readonly HttpCacheRepository $cache;
 
     public readonly PoliteHttp $http;
     public readonly RouteService $routeService;
     public readonly Scheduler $scheduler;
     public readonly FindingService $findings;
-    public readonly AttributionService $attributions;
     public readonly SetupFlow $setup;
     public readonly CheckFlow $checks;
     public readonly Notifier $notifier;
     public readonly Maintenance $maintenance;
-    public readonly Exporter $exporter;
-    public readonly FeedBuilder $feed;
     public readonly Lease $lease;
     public readonly JobRunner $runner;
     public readonly GpxStorage $gpx;
@@ -125,9 +112,6 @@ final class JobHarness
             'app' => ['env' => 'dev'],
             'routing' => ['provider' => 'fake'],
             'mail' => ['enabled' => true],
-            // Finding/job tests that do not cover attribution leave Overpass disabled.
-            'attribution' => ['enabled' => false],
-            // Wide cron window so scheduled enqueue works at the default noon clock.
             'cron' => ['scheduled_window' => '00:00-23:59'],
         ], $configExtra));
 
@@ -151,15 +135,12 @@ final class JobHarness
         $this->chunks = new ChunkRepository($this->db);
         $this->deviations = new DeviationRepository($this->db);
         $this->findingsRepo = new FindingRepository($this->db);
-        $this->attributionsRepo = new AttributionRepository($this->db);
-        $this->changesets = new ChangesetRepository($this->db);
         $this->notifications = new NotificationRepository($this->db);
         $this->manualChecks = new ManualCheckRepository($this->db);
         $this->locks = new LockRepository($this->db);
         $this->maintenanceRepo = new MaintenanceRepository($this->db);
         $this->providerStates = new ProviderStateRepository($this->db);
         $this->usage = new ApiUsageRepository($this->db);
-        $this->cache = new HttpCacheRepository($this->db);
 
         $limiter = new UsageLimiter($this->usage, $this->clock, $policy->dailyLimits);
         $breaker = new CircuitBreaker(
@@ -217,8 +198,6 @@ final class JobHarness
             $this->notifications,
             $this->findingsRepo,
             $this->deviations,
-            $this->attributionsRepo,
-            $this->changesets,
             $this->routes,
             $this->runs,
             $this->mailer,
@@ -247,28 +226,6 @@ final class JobHarness
             $this->scheduler,
             $this->clock,
             FindingConfig::fromConfig($this->config),
-        );
-
-        $osmApi = new OsmApiClient(
-            $this->http,
-            $this->changesets,
-            $this->clock,
-            $this->config->string('osm_api.base_url'),
-            $this->config->bool('osm_api.enabled'),
-        );
-
-        $this->attributions = new AttributionService(
-            $this->config,
-            $this->clock,
-            $this->http,
-            $this->cache,
-            $this->attributionsRepo,
-            $this->deviations,
-            $this->findingsRepo,
-            $this->runs,
-            $osmApi,
-            new Backoff($policy->backoffBaseS, $policy->backoffMaxS, $this->random),
-            $logger,
         );
 
         $routingStep = new RoutingStep(
@@ -306,7 +263,6 @@ final class JobHarness
 
         $this->checks = new CheckFlow(
             $this->db,
-            $this->config,
             $this->clock,
             $this->routes,
             $this->references,
@@ -317,7 +273,6 @@ final class JobHarness
             $this->provider,
             $routingStep,
             $this->findings,
-            $this->attributions,
             $completion,
             $compare,
         );
@@ -326,25 +281,10 @@ final class JobHarness
             $this->config,
             $this->clock,
             $this->maintenanceRepo,
-            $this->cache,
             $this->runs,
             $this->notifier,
             $logger,
             $this->tmp->path,
-        );
-
-        $this->exporter = new Exporter(
-            $this->clock,
-            $this->maintenanceRepo,
-            $this->routes,
-            $this->gpx,
-            $this->tmp->path,
-        );
-
-        $this->feed = new FeedBuilder(
-            $this->findingsRepo,
-            $this->config->string('app.base_url'),
-            $this->config->bool('mail.notify_geometry_shift'),
         );
 
         $this->lease = new Lease(
@@ -413,15 +353,7 @@ final class JobHarness
         $chunk = $this->db->fetchValue(
             "SELECT MIN(next_attempt_at) FROM check_chunks WHERE status = 'pending' AND next_attempt_at IS NOT NULL",
         );
-        $attr = $this->db->fetchValue(
-            "SELECT MIN(next_attempt_at) FROM attributions WHERE status = 'pending' AND next_attempt_at IS NOT NULL",
-        );
-        $times = array_values(array_filter([is_string($chunk) ? $chunk : null, is_string($attr) ? $attr : null]));
-        if ($times === []) {
-            return null;
-        }
-        sort($times);
 
-        return $times[0];
+        return is_string($chunk) ? $chunk : null;
     }
 }

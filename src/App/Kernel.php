@@ -4,14 +4,11 @@ declare(strict_types=1);
 
 namespace App\App;
 
-use App\Attribution\AttributionService;
-use App\Attribution\OsmApiClient;
 use App\Compare\CompareConfig;
 use App\Controller\ApiController;
 use App\Controller\AuthController;
 use App\Controller\FindingController;
 use App\Controller\HomeController;
-use App\Controller\OpsController;
 use App\Controller\RouteController;
 use App\Controller\RunController;
 use App\Controller\SetupController;
@@ -43,23 +40,18 @@ use App\Net\HttpClient;
 use App\Net\NetPolicy;
 use App\Net\PoliteHttp;
 use App\Net\UsageLimiter;
-use App\Notify\FeedBuilder;
 use App\Notify\Mailer;
 use App\Notify\MailFunctionMailer;
 use App\Notify\Notifier;
 use App\Notify\NotifierAlertSink;
 use App\Notify\NullMailer;
-use App\Ops\Exporter;
 use App\Ops\Maintenance;
 use App\Planning\ChunkConfig;
 use App\Planning\PlannerConfig;
 use App\Repository\ApiUsageRepository;
-use App\Repository\AttributionRepository;
-use App\Repository\ChangesetRepository;
 use App\Repository\ChunkRepository;
 use App\Repository\DeviationRepository;
 use App\Repository\FindingRepository;
-use App\Repository\HttpCacheRepository;
 use App\Repository\LockRepository;
 use App\Repository\LoginAttemptRepository;
 use App\Repository\MaintenanceRepository;
@@ -73,7 +65,6 @@ use App\Repository\WaypointSetRepository;
 use App\Routes\GpxStorage;
 use App\Routes\RouteService;
 use App\Routing\BRouterProvider;
-use App\Routing\DataVersionProbe;
 use App\Routing\FakeRoutingProvider;
 use App\Routing\RoutingProvider;
 use App\Support\Clock;
@@ -88,7 +79,7 @@ use ErrorException;
 use Throwable;
 
 /**
- * Wires the application together and runs the three entry points (web, cron, feed).
+ * Wires the application together and runs the entry points (web, cron, smoke).
  *
  * Web pipeline: session -> route match (404/405) -> login required -> CSRF on POST -> controller
  * -> security headers. Any uncaught exception is logged and turned into a generic error page.
@@ -118,7 +109,7 @@ final class Kernel
     }
 
     /**
-     * Runs one request of the given entry point ("web", "cron" or "feed") and sends the response.
+     * Runs one request of the given entry point ("web", "cron" or "smoke") and sends the response.
      */
     public static function main(string $root, string $entry): void
     {
@@ -130,7 +121,6 @@ final class Kernel
             $request = Request::fromGlobals();
             $response = match ($entry) {
                 'cron' => $kernel->handleCron($request),
-                'feed' => $kernel->handleFeed($request),
                 'smoke' => $kernel->handleSmoke($request, $root),
                 default => $kernel->handle($request),
             };
@@ -138,7 +128,6 @@ final class Kernel
             error_log('OSM Route Monitor: start-up failed: ' . $e::class . ': ' . Logger::maskUrl($e->getMessage()));
             $response = match ($entry) {
                 'cron' => Response::text('ORM-CRON-FEHLER: Start fehlgeschlagen, siehe Fehlerlog.', 500),
-                'feed' => Response::text('', 500),
                 'smoke' => Response::text('ORM-SMOKE-FEHLER: Start fehlgeschlagen, siehe Fehlerlog.', 500),
                 default => Response::text('Interner Fehler. Details stehen im Fehlerlog des Servers.', 500),
             };
@@ -234,8 +223,6 @@ final class Kernel
         $c->set(ChunkRepository::class, static fn (Container $c): ChunkRepository => new ChunkRepository($c->get(Database::class)));
         $c->set(DeviationRepository::class, static fn (Container $c): DeviationRepository => new DeviationRepository($c->get(Database::class)));
         $c->set(FindingRepository::class, static fn (Container $c): FindingRepository => new FindingRepository($c->get(Database::class)));
-        $c->set(AttributionRepository::class, static fn (Container $c): AttributionRepository => new AttributionRepository($c->get(Database::class)));
-        $c->set(ChangesetRepository::class, static fn (Container $c): ChangesetRepository => new ChangesetRepository($c->get(Database::class)));
         $c->set(NotificationRepository::class, static fn (Container $c): NotificationRepository => new NotificationRepository($c->get(Database::class)));
         $c->set(ManualCheckRepository::class, static fn (Container $c): ManualCheckRepository => new ManualCheckRepository($c->get(Database::class)));
         $c->set(LockRepository::class, static fn (Container $c): LockRepository => new LockRepository($c->get(Database::class)));
@@ -255,7 +242,6 @@ final class Kernel
         $c->set(HttpClient::class, static fn (): HttpClient => new CurlHttpClient($config->string('app.env') === 'dev'));
         $c->set(ProviderStateRepository::class, static fn (Container $c): ProviderStateRepository => new ProviderStateRepository($c->get(Database::class)));
         $c->set(ApiUsageRepository::class, static fn (Container $c): ApiUsageRepository => new ApiUsageRepository($c->get(Database::class)));
-        $c->set(HttpCacheRepository::class, static fn (Container $c): HttpCacheRepository => new HttpCacheRepository($c->get(Database::class)));
         $c->set(UsageLimiter::class, static fn (Container $c): UsageLimiter => new UsageLimiter(
             $c->get(ApiUsageRepository::class),
             $c->get(Clock::class),
@@ -280,14 +266,6 @@ final class Kernel
             $c->get(NetPolicy::class),
             PoliteHttp::userAgent($config->string('app.version'), $config->string('app.contact_url')),
         ));
-        $c->set(DataVersionProbe::class, static fn (Container $c): DataVersionProbe => new DataVersionProbe(
-            $c->get(PoliteHttp::class),
-            $c->get(HttpCacheRepository::class),
-            $c->get(Clock::class),
-            $config->nullableString('brouter.segments_url'),
-            $config->nullableString('brouter.profiles_url'),
-            $config->int('brouter.snapshot_lag_hours'),
-        ));
         $c->set(RoutingProvider::class, static function (Container $c) use ($config, $dataDir): RoutingProvider {
             if ($config->string('routing.provider') === 'fake') {
                 return FakeRoutingProvider::fromScenarioFile($dataDir . '/fake_scenario.json');
@@ -295,7 +273,6 @@ final class Kernel
 
             return new BRouterProvider(
                 $c->get(PoliteHttp::class),
-                $c->get(DataVersionProbe::class),
                 $c->get(Clock::class),
                 $c->get(NetPolicy::class),
                 $config->string('brouter.base_url'),
@@ -318,59 +295,22 @@ final class Kernel
             $c->get(NotificationRepository::class),
             $c->get(FindingRepository::class),
             $c->get(DeviationRepository::class),
-            $c->get(AttributionRepository::class),
-            $c->get(ChangesetRepository::class),
             $c->get(RouteRepository::class),
             $c->get(RunRepository::class),
             $c->get(Mailer::class),
             $c->get(Logger::class),
-        ));
-        $c->set(FeedBuilder::class, static fn (Container $c): FeedBuilder => new FeedBuilder(
-            $c->get(FindingRepository::class),
-            $c->get(Config::class)->string('app.base_url'),
-            $c->get(Config::class)->bool('mail.notify_geometry_shift'),
         ));
         $c->set(Maintenance::class, static function (Container $c) use ($dataDir): Maintenance {
             return new Maintenance(
                 $c->get(Config::class),
                 $c->get(Clock::class),
                 $c->get(MaintenanceRepository::class),
-                $c->get(HttpCacheRepository::class),
                 $c->get(RunRepository::class),
                 $c->get(Notifier::class),
                 $c->get(Logger::class),
                 $dataDir,
             );
         });
-        $c->set(Exporter::class, static function (Container $c) use ($dataDir): Exporter {
-            return new Exporter(
-                $c->get(Clock::class),
-                $c->get(MaintenanceRepository::class),
-                $c->get(RouteRepository::class),
-                $c->get(GpxStorage::class),
-                $dataDir,
-            );
-        });
-        $c->set(OsmApiClient::class, static fn (Container $c): OsmApiClient => new OsmApiClient(
-            $c->get(PoliteHttp::class),
-            $c->get(ChangesetRepository::class),
-            $c->get(Clock::class),
-            $c->get(Config::class)->string('osm_api.base_url'),
-            $c->get(Config::class)->bool('osm_api.enabled'),
-        ));
-        $c->set(AttributionService::class, static fn (Container $c): AttributionService => new AttributionService(
-            $c->get(Config::class),
-            $c->get(Clock::class),
-            $c->get(PoliteHttp::class),
-            $c->get(HttpCacheRepository::class),
-            $c->get(AttributionRepository::class),
-            $c->get(DeviationRepository::class),
-            $c->get(FindingRepository::class),
-            $c->get(RunRepository::class),
-            $c->get(OsmApiClient::class),
-            new Backoff($config->int('net.backoff_base_s'), $config->int('net.backoff_max_s'), $c->get(Random::class)),
-            $c->get(Logger::class),
-        ));
         $c->set(Scheduler::class, static fn (Container $c): Scheduler => new Scheduler(
             $c->get(Database::class),
             $c->get(Config::class),
@@ -428,7 +368,6 @@ final class Kernel
         ));
         $c->set(CheckFlow::class, static fn (Container $c): CheckFlow => new CheckFlow(
             $c->get(Database::class),
-            $c->get(Config::class),
             $c->get(Clock::class),
             $c->get(RouteRepository::class),
             $c->get(ReferenceRepository::class),
@@ -439,7 +378,6 @@ final class Kernel
             $c->get(RoutingProvider::class),
             $c->get(RoutingStep::class),
             $c->get(FindingService::class),
-            $c->get(AttributionService::class),
             $c->get(RunCompletion::class),
             $c->get(CompareConfig::class),
         ));
@@ -510,8 +448,6 @@ final class Kernel
             $c->get(FindingRepository::class),
             $c->get(FindingService::class),
             $c->get(DeviationRepository::class),
-            $c->get(AttributionRepository::class),
-            $c->get(ChangesetRepository::class),
             $c->get(RouteRepository::class),
             $c->get(Flash::class),
         ));
@@ -522,9 +458,7 @@ final class Kernel
             $c->get(WaypointSetRepository::class),
             $c->get(FindingRepository::class),
             $c->get(DeviationRepository::class),
-            $c->get(AttributionRepository::class),
         ));
-        $c->set(OpsController::class, static fn (Container $c): OpsController => new OpsController($c->get(Exporter::class)));
         $c->set(AuthController::class, static fn (Container $c): AuthController => new AuthController(
             $c->get(View::class),
             $c->get(Auth::class),
@@ -543,8 +477,6 @@ final class Kernel
         $router->get('/routes/{id}', [RouteController::class, 'show']);
         $router->post('/routes/{id}/rename', [RouteController::class, 'rename']);
         $router->post('/routes/{id}/delete', [RouteController::class, 'delete']);
-        $router->post('/routes/{id}/restore', [RouteController::class, 'restore']);
-        $router->post('/routes/{id}/purge', [RouteController::class, 'purge']);
         $router->post('/routes/{id}/pause', [RouteController::class, 'pause']);
         $router->post('/routes/{id}/resume', [RouteController::class, 'resume']);
         $router->post('/routes/{id}/check', [RouteController::class, 'check']);
@@ -564,7 +496,6 @@ final class Kernel
         $router->get('/api/routes/{id}/map', [ApiController::class, 'routeMap']);
         $router->get('/api/runs/{id}/map', [ApiController::class, 'runMap']);
         $router->get('/api/findings/{id}/map', [ApiController::class, 'findingMap']);
-        $router->get('/export', [OpsController::class, 'export']);
     }
 
     public function router(): Router
@@ -631,29 +562,6 @@ final class Kernel
         return $this->container->get(SecurityHeaders::class)->apply(
             Response::text(\App\Ops\HostingSmoke::formatText($results), $failed === 0 ? 200 : 500),
         );
-    }
-
-    public function handleFeed(Request $request): Response
-    {
-        $given = $request->queryString('t');
-        if ($given === null || !hash_equals($this->container->get(Config::class)->string('feed.token'), $given)) {
-            return $this->container->get(SecurityHeaders::class)->apply(Response::empty(404));
-        }
-
-        $feed = $this->container->get(FeedBuilder::class)->build();
-        $etag = $feed['etag'];
-        $ifNoneMatch = $request->header('If-None-Match');
-        if ($ifNoneMatch !== null && trim($ifNoneMatch) === $etag) {
-            $response = Response::empty(304)->withHeader('ETag', $etag);
-        } else {
-            $response = new Response(200, $feed['xml'], ['Content-Type' => 'application/rss+xml; charset=UTF-8']);
-            $response = $response->withHeader('ETag', $etag);
-            if ($feed['last_modified'] !== null) {
-                $response = $response->withHeader('Last-Modified', $feed['last_modified']);
-            }
-        }
-
-        return $this->container->get(SecurityHeaders::class)->apply($response);
     }
 
     private function dispatch(Request $request): Response

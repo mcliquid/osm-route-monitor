@@ -36,7 +36,6 @@ final class ApiBudgetTest extends TestCase
                 'limits' => ['brouter_per_day' => 150],
                 'backup' => ['hour_local' => 23],
                 'planner' => ['max_refine_iterations' => 0],
-                'attribution' => ['enabled' => false],
             ],
             fake: $fake,
             timeRequests: true,
@@ -129,11 +128,11 @@ final class ApiBudgetTest extends TestCase
         }
     }
 
-    /** Scenario C — 10 routes, fingerprint changes every 14 days (+ force full after 28 d) */
+    /** Scenario C — 10 routes, fingerprint changes every 14 days (no skip: similar volume to daily changes) */
     public function testScenarioCTenRoutesChangeEvery14Days(): void
     {
         $stats = $this->simulateWeeks(10, 52, 14);
-        self::assertLessThan(3200, $stats['requests']);
+        self::assertEqualsWithDelta(3640, $stats['requests'], 70);
         self::assertGreaterThan(800, $stats['requests']);
         self::assertLessThanOrEqual(150, $stats['maxPerDay']);
         self::assertLessThanOrEqual(1, $stats['maxInFlight']);

@@ -1,10 +1,14 @@
 # OSM Route Monitor
 
-Kleines, persönliches PHP-Werkzeug: Es prüft wöchentlich, ob sich das BRouter-Routing entlang hinterlegter Rennradrouten (erster Fall: Mallorca 312, April 2027) durch OpenStreetMap-Änderungen verändert hat, und meldet Abweichungen abschnittsweise per E-Mail und RSS.
+Kleines, persönliches PHP-Werkzeug: Es prüft wöchentlich, ob sich das BRouter-Routing entlang hinterlegter Rennradrouten (erster Fall: Mallorca 312, April 2027) durch OpenStreetMap-Änderungen verändert hat, und meldet relevante Abweichungen per E-Mail.
 
-Das Tool hat **keinen Schreibzugriff auf OpenStreetMap**. Verbindliche Dokumente: [AGENTS.md](AGENTS.md), [Machbarkeit](docs/FEASIBILITY.md), [Architektur](docs/ARCHITECTURE.md), [Spezifikation](docs/SPECIFICATION.md), [Testplan](docs/TEST_PLAN.md).
+Das Tool hat **keinen Schreibzugriff auf OpenStreetMap** und führt **keine automatische Ursachensuche** (Overpass/OSM-API) mehr durch – nur vorbereitete Links in der Oberfläche.
 
-**Stand:** MVP (SPECIFICATION Schritte 1–11) plus Audit-Remediation-Branch — siehe [docs/AUDIT_REMEDIATION.md](docs/AUDIT_REMEDIATION.md). Bekannte Grenzen: [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md).
+**Maßgeblich für Umfang und Roadmap:** [docs/SCOPE_RESET.md](docs/SCOPE_RESET.md). Weitere Dokumente: [AGENTS.md](AGENTS.md), [Spezifikation](docs/SPECIFICATION.md).
+
+> **Nicht für Dauerbetrieb freigegeben**, bis Hosting-Prüfung (Block 0) und die Blöcke B–D abgeschlossen sind. Keine regelmäßigen Anfragen an brouter.de vor der Fair-Use-Einordnung im Scope-Reset.
+
+**Stand:** Scope-Reset **Block A** (Funktionsausbau, schlankere Konfiguration). Worker, Vergleichskern und Oberfläche folgen in B–D.
 
 ## Installation
 
@@ -18,7 +22,7 @@ Das Tool hat **keinen Schreibzugriff auf OpenStreetMap**. Verbindliche Dokumente
 
 | Verzeichnis | Inhalt | Webzugriff |
 |---|---|---|
-| `public/` | **einziger Webroot**: `index.php`, `cron.php`, `feed.php`, `smoke.php`, `assets/` | ja |
+| `public/` | **einziger Webroot**: `index.php`, `cron.php`, `smoke.php`, `assets/` | ja |
 | `config/` | `config.example.php` (im Repo), `config.php` (nur auf dem Server) | nein |
 | `data/` | SQLite-Datenbank, GPX-Dateien, Sicherungen, Logs, Sitzungen | nein |
 | `src/`, `templates/`, `migrations/`, `tools/` | Programmcode | nein |
@@ -37,7 +41,6 @@ Die Domain bzw. Subdomain muss auf `public/` zeigen. Falls das nicht möglich is
    | `auth.password_hash` | Passwort-Hash, siehe unten |
    | `auth.ip_hash_secret` | zufälliger Text, mindestens 16 Zeichen |
    | `cron.token` | 64 Hex-Zeichen, siehe unten |
-   | `feed.token` | 64 Hex-Zeichen, **anders** als `cron.token` |
    | `mail.to`, `mail.from` | Empfänger und Absender (Postfach der eigenen Domain), solange `mail.enabled` gilt |
 
 3. Passwort-Hash lokal erzeugen (nicht auf dem Server) und in `auth.password_hash` eintragen:
@@ -46,7 +49,7 @@ Die Domain bzw. Subdomain muss auf `public/` zeigen. Falls das nicht möglich is
    php tools/hash_password.php
    ```
 
-4. Zufällige Tokens erzeugen (je einmal für `cron.token` und `feed.token`, dazu einen Text für `auth.ip_hash_secret`):
+4. Zufälliges Cron-Token und `auth.ip_hash_secret` erzeugen:
 
    ```
    php -r "echo bin2hex(random_bytes(32));"
@@ -69,7 +72,6 @@ return [
         'ip_hash_secret' => '…zufälliger Text…',
     ],
     'cron' => ['token' => '…64 Hex-Zeichen…'],
-    'feed' => ['token' => '…64 Hex-Zeichen…'],
     'mail' => ['to' => 'ich@example.de', 'from' => 'orm@example.de'],
 ];
 ```
@@ -82,10 +84,10 @@ Fehlende oder ungültige Werte erkennt die Anwendung beim Start; die Fehlermeldu
 2. Im KAS eine Subdomain anlegen, Zielverzeichnis `/osm-route-monitor/public/`, PHP-Version 8.2 oder neuer, Let's Encrypt aktivieren.
 3. `config/config.php` wie oben anlegen. Das Verzeichnis `data/` muss für PHP beschreibbar sein; die Datenbank und die Unterverzeichnisse legt die Anwendung selbst an.
 4. Die Subdomain im Browser öffnen. Der erste Aufruf legt die Datenbank an und führt alle Migrationen aus. Danach mit dem Passwort anmelden.
-5. KAS-Cronjob einrichten (erst sinnvoll ab Schritt 6): URL `https://<subdomain>/cron.php?t=<cron.token>`, alle 10 Minuten, E-Mail-Ausgabe aktivieren (leere Ausgabe erzeugt keine Mail). Ein falscher Token liefert `403` ohne Inhalt.
+5. KAS-Cronjob einrichten (**erst nach der Produktionsfreigabe**): URL `https://<subdomain>/cron.php?t=<cron.token>`, alle 10 Minuten, E-Mail-Ausgabe aktivieren (leere Ausgabe erzeugt keine Mail). Ein falscher Token liefert `403` ohne Inhalt.
 6. Optional: KAS-Verzeichnisschutz für die gesamte Anwendung. `cron.php` und `feed.php` müssen davon ausgenommen bleiben oder die Zugangsdaten in der Cron-URL enthalten.
 
-Updates: neue Dateien hochladen, dabei `data/` und `config/config.php` **nie** überschreiben. Neue Migrationen laufen beim nächsten Aufruf automatisch.
+Updates: neue Dateien hochladen, dabei `data/` und `config/config.php` **nie** überschreiben. Neue Migrationen laufen beim nächsten Aufruf automatisch; vorher `data/` vollständig kopieren, weil es keinen eingebauten Rückweg gibt.
 
 ### Lokale Entwicklung
 
@@ -105,18 +107,24 @@ composer test        # vendor/bin/phpunit
 composer stan        # vendor/bin/phpstan analyse (Level 6)
 ```
 
-Die Tests laufen ohne Netzwerk; ein Test-Bootstrap blockiert HTTP(S)-Streams. Echte Anfragen: `tools/smoke_test.php` (CLI) oder Offline-Checks per `https://<host>/smoke.php?t=<cron.token>` — [docs/HOSTING_SMOKE.md](docs/HOSTING_SMOKE.md).
+Die Tests verwenden kein Netzwerk; ein Test-Bootstrap blockiert HTTP(S)-Streams, cURL wird dadurch nicht gesperrt. Echte Anfragen stellt `tools/smoke_test.php` (CLI). `smoke.php` prüft das Hosting ohne Anfragen nach außen, siehe [docs/HOSTING_SMOKE.md](docs/HOSTING_SMOKE.md).
 
 ## Sicherung und Wiederherstellung
 
-Gesichert werden die Datenbank `data/app.sqlite` und die GPX-Dateien unter `data/gpx/`. Die automatische Sicherung (täglich, 14 tägliche und 8 wöchentliche Stände in `data/backups/`) sowie der ZIP-Export in der Oberfläche kommen mit Schritt 11. Bis dahin genügt eine Kopie von `data/` per SFTP. Empfehlung: nach jeder Referenzbestätigung eine Kopie herunterladen.
+Wichtig sind die Datenbank `data/app.sqlite` **und** die GPX-Dateien unter `data/gpx/`.
 
-Wiederherstellung:
+- Die tägliche automatische Sicherung in `data/backups/` (14 tägliche, 8 wöchentliche Stände) enthält **nur die Datenbank**.
+- Der ZIP-Export in der Oberfläche enthält Datenbank und GPX-Dateien. Er meldet eine bereits fehlende GPX-Datei nicht. Nach jeder Referenzbestätigung herunterladen und außerhalb des Servers aufbewahren.
 
-1. KAS-Cronjob deaktivieren.
-2. `data/app.sqlite` per SFTP durch die Sicherung ersetzen (Sicherungsdatei umbenennen). Falls nötig, `data/gpx/` aus dem Export zurückspielen.
-3. Die Anwendung aufrufen: Der Migrator prüft das Schema und ergänzt fehlende Migrationen.
-4. KAS-Cronjob wieder aktivieren.
+Wiederherstellung mit dem heutigen Code (von Hand, nicht gegen Abbruch geschützt):
+
+1. KAS-Cronjob deaktivieren und die Anwendung nicht benutzen.
+2. Das ganze Verzeichnis `data/` als Rückweg kopieren.
+3. `data/app.sqlite` und `data/gpx/` aus **demselben** Export ersetzen, nicht mischen. Reste wie `app.sqlite-journal` der alten Datenbank entfernen.
+4. Die Anwendung aufrufen: Der Migrator ergänzt fehlende Migrationen. Routen, Referenzen und den Download der Original-GPX prüfen.
+5. Erst danach den Cronjob wieder aktivieren.
+
+Achtung: Noch offene Mails aus der Sicherung können erneut versendet werden, und Tageszähler springen auf den alten Stand zurück. Eine geprüfte Wiederherstellung ohne diese Schwächen ist geplant (Blöcke R2a und R10).
 
 ## Sicherheitshinweise
 

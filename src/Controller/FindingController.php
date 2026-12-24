@@ -5,14 +5,14 @@ declare(strict_types=1);
 namespace App\Controller;
 
 use App\App\View;
+use App\Attribution\LinkBuilder;
 use App\Finding\FindingService;
 use App\Finding\FindingStateMachine;
 use App\Finding\InvalidTransition;
+use App\Geo\BoundingBox;
 use App\Http\Flash;
 use App\Http\Request;
 use App\Http\Response;
-use App\Repository\AttributionRepository;
-use App\Repository\ChangesetRepository;
 use App\Repository\DeviationRepository;
 use App\Repository\FindingRepository;
 use App\Repository\RouteRepository;
@@ -27,8 +27,6 @@ final class FindingController
         private readonly FindingRepository $findings,
         private readonly FindingService $service,
         private readonly DeviationRepository $deviations,
-        private readonly AttributionRepository $attributions,
-        private readonly ChangesetRepository $changesets,
         private readonly RouteRepository $routes,
         private readonly Flash $flash,
     ) {
@@ -56,14 +54,7 @@ final class FindingController
         }
         $route = $this->routes->find($finding->routeId);
         $deviation = $finding->latestDeviationId === null ? null : $this->deviations->find($finding->latestDeviationId);
-        $attribution = $deviation === null ? null : $this->attributions->forDeviation($deviation->id);
-        $candidates = $attribution === null ? [] : $this->attributions->candidates($attribution->id);
-        $changesetIds = [];
-        foreach ($candidates as $c) {
-            if ($c->changesetId !== null) {
-                $changesetIds[] = $c->changesetId;
-            }
-        }
+        $externalLinks = self::externalLinks($deviation, $route);
 
         return Response::html($this->view->render('findings/show', [
             'title' => $finding->title,
@@ -77,9 +68,7 @@ final class FindingController
             'finding' => $finding,
             'route' => $route,
             'deviation' => $deviation,
-            'attribution' => $attribution,
-            'candidates' => $candidates,
-            'changesets' => $this->changesets->findMany($changesetIds),
+            'externalLinks' => $externalLinks,
             'events' => $this->findings->events($finding->id),
             'actions' => FindingStateMachine::actionsFor($finding->state),
         ]));
@@ -116,5 +105,32 @@ final class FindingController
         }
 
         return Response::redirect('/findings/' . $id);
+    }
+
+    /**
+     * @param ?\App\Repository\DeviationRecord $deviation
+     * @param ?\App\Repository\RouteRecord $route
+     * @return list<array{label:string,url:string}>
+     */
+    private static function externalLinks(?\App\Repository\DeviationRecord $deviation, ?\App\Repository\RouteRecord $route): array
+    {
+        if ($deviation === null) {
+            return [];
+        }
+        $box = BoundingBox::fromJson($deviation->bbox);
+        $center = $box->center();
+        $links = [
+            ['label' => 'OSM-Karte', 'url' => LinkBuilder::osmMap($center)],
+            ['label' => 'iD-Editor', 'url' => LinkBuilder::idEditor($center)],
+            ['label' => 'JOSM (Ausschnitt)', 'url' => LinkBuilder::josmLoadAndZoom($box)],
+        ];
+        if ($route !== null) {
+            $links[] = [
+                'label' => 'BRouter-Web',
+                'url' => LinkBuilder::brouterWeb([$center, $center], $route->profile, $center),
+            ];
+        }
+
+        return $links;
     }
 }

@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\App;
 
 /**
- * Validates a merged configuration array against the defaults (SPECIFICATION section 3).
+ * Validates a merged configuration array against the defaults.
  * Collects all problems so that an administrator can fix them in one pass.
  */
 final class ConfigValidator
@@ -20,7 +20,6 @@ final class ConfigValidator
         'gpx.max_points' => [2, 2000000],
         'gpx.max_length_m' => [1000, 5000000],
         'gpx.loop_tolerance_m' => [0, 5000],
-        'brouter.snapshot_lag_hours' => [0, 720],
         'brouter.timeout_s' => [1, 300],
         'brouter.max_points_per_request' => [2, 200],
         'planner.waypoint_spacing_m' => [500, 50000],
@@ -30,13 +29,11 @@ final class ConfigValidator
         'findings.reopen_window_days' => [0, 3650],
         'schedule.interval_days_default' => [2, 60],
         'schedule.jitter_max_minutes' => [0, 1440],
-        'schedule.force_full_check_days' => [1, 365],
         'net.max_attempts' => [1, 10],
         'net.backoff_base_s' => [1, 86400],
         'net.backoff_max_s' => [1, 604800],
         'net.circuit_failures' => [1, 100],
         'net.circuit_open_s' => [60, 86400],
-        'overpass.timeout_s' => [5, 300],
         'retention.run_geometry_days' => [7, 3650],
         'backup.keep_daily' => [1, 365],
         'backup.keep_weekly' => [0, 520],
@@ -50,9 +47,6 @@ final class ConfigValidator
         'findings.change_delta_ratio' => [0.0, 1.0],
     ];
 
-    /** @var list<string> keys with a string default that may also be set to null (feature switched off) */
-    private const NULLABLE_STRINGS = ['brouter.segments_url', 'brouter.profiles_url'];
-
     /** @var list<string> */
     private const REQUIRED_STRINGS = [
         'app.base_url',
@@ -60,7 +54,6 @@ final class ConfigValidator
         'auth.password_hash',
         'auth.ip_hash_secret',
         'cron.token',
-        'feed.token',
     ];
 
     /**
@@ -107,9 +100,6 @@ final class ConfigValidator
                 continue;
             }
 
-            if ($value === null && is_string($default) && in_array($path, self::NULLABLE_STRINGS, true)) {
-                continue;
-            }
             if (!self::typeMatches($default, $value)) {
                 $errors[] = "Schlüssel '{$path}' hat den falschen Typ (erwartet: " . self::typeName($default) . ').';
             }
@@ -202,14 +192,9 @@ final class ConfigValidator
             $errors[] = "'auth.ip_hash_secret' muss mindestens 16 Zeichen lang sein.";
         }
 
-        foreach (['cron.token', 'feed.token'] as $path) {
-            $token = $get($path);
-            if (is_string($token) && $token !== '' && preg_match('/^[0-9a-fA-F]{32,}$/', $token) !== 1) {
-                $errors[] = "'{$path}' muss aus mindestens 32 Hex-Zeichen bestehen (php -r \"echo bin2hex(random_bytes(32));\").";
-            }
-        }
-        if ($get('cron.token') !== '' && $get('cron.token') === $get('feed.token')) {
-            $errors[] = "'cron.token' und 'feed.token' müssen verschieden sein.";
+        $token = $get('cron.token');
+        if (is_string($token) && $token !== '' && preg_match('/^[0-9a-fA-F]{32,}$/', $token) !== 1) {
+            $errors[] = "'cron.token' muss aus mindestens 32 Hex-Zeichen bestehen (php -r \"echo bin2hex(random_bytes(32));\").";
         }
 
         $provider = $get('routing.provider');
@@ -229,17 +214,9 @@ final class ConfigValidator
             $errors[] = "'cron.scheduled_window' muss das Format HH:MM-HH:MM haben.";
         }
 
-        foreach (['brouter.base_url', 'overpass.url', 'osm_api.base_url'] as $path) {
-            $url = $get($path);
-            if (!is_string($url) || !self::isHttpUrl($url, $dev)) {
-                $errors[] = "'{$path}' muss eine https-URL sein" . ($dev ? ' (in dev auch http)' : '') . '.';
-            }
-        }
-        foreach (['brouter.segments_url', 'brouter.profiles_url'] as $path) {
-            $url = $get($path);
-            if ($url !== null && (!is_string($url) || !self::isHttpUrl($url, $dev))) {
-                $errors[] = "'{$path}' muss eine https-URL oder null sein.";
-            }
+        $brouterUrl = $get('brouter.base_url');
+        if (!is_string($brouterUrl) || !self::isHttpUrl($brouterUrl, $dev)) {
+            $errors[] = "'brouter.base_url' muss eine https-URL sein" . ($dev ? ' (in dev auch http)' : '') . '.';
         }
 
         $profile = $get('routing.profile_default');
