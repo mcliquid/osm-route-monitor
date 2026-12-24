@@ -14,6 +14,9 @@ final class RouteRepository
     /** Run states that count as "active" (see uq_runs_active in the schema). */
     private const ACTIVE_RUN_STATES = "'waiting','running'";
 
+    private const LIST_COLUMNS = 'id, name, description, status, profile, check_interval_days, next_check_at, last_ok_at,'
+        . ' reference_id, gpx_sha256, gpx_original_name, gpx_length_m, is_loop, bbox, created_at, updated_at, deleted_at';
+
     public function __construct(private readonly Database $db)
     {
     }
@@ -61,7 +64,7 @@ final class RouteRepository
     /** @return list<RouteRecord> routes that are not in the trash, oldest first */
     public function listActive(): array
     {
-        return $this->records('SELECT * FROM routes WHERE deleted_at IS NULL ORDER BY created_at, id');
+        return $this->records('SELECT ' . self::LIST_COLUMNS . ' FROM routes WHERE deleted_at IS NULL ORDER BY created_at, id');
     }
 
     public function updateDetails(int $id, string $name, string $description, int $intervalDays, ?string $nextCheckAt, string $nowIso): void
@@ -129,7 +132,7 @@ final class RouteRepository
     {
         $records = [];
         $rows = $this->db->fetchAll(
-            "SELECT * FROM routes r WHERE r.status = 'active' AND r.deleted_at IS NULL AND r.next_check_at IS NOT NULL AND r.next_check_at <= ?
+            'SELECT ' . self::LIST_COLUMNS . " FROM routes r WHERE r.status = 'active' AND r.deleted_at IS NULL AND r.next_check_at IS NOT NULL AND r.next_check_at <= ?
                AND NOT EXISTS (SELECT 1 FROM runs c WHERE c.route_id = r.id AND c.status IN (" . self::ACTIVE_RUN_STATES . '))
              ORDER BY r.next_check_at, r.id',
             [$nowIso],

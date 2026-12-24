@@ -31,6 +31,7 @@ final class JobRunner
         private readonly Maintenance $maintenance,
         private readonly Notifier $notifier,
         private readonly Logger $logger,
+        private readonly RunGuards $guards,
     ) {
     }
 
@@ -76,7 +77,8 @@ final class JobRunner
                 $result = $run->isSetup() ? $this->setup->step($run, $budget) : $this->checks->step($run, $budget);
             } catch (Throwable $e) {
                 $this->logger->exception('job step failed', $e, ['run' => $run->id, 'status' => $run->status]);
-                throw $e;
+                $this->guards->recordLocalFailure($run, 'Technischer Fehler im Job-Schritt');
+                $result = StepResult::CONTINUE;
             }
             $steps++;
             if ($result === StepResult::STOP) {

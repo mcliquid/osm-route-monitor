@@ -45,6 +45,10 @@ copy(
     $root . DIRECTORY_SEPARATOR . 'config' . DIRECTORY_SEPARATOR . 'config.example.php',
     $staging . DIRECTORY_SEPARATOR . 'config' . DIRECTORY_SEPARATOR . 'config.example.php',
 );
+copy(
+    $root . DIRECTORY_SEPARATOR . 'config' . DIRECTORY_SEPARATOR . '.htaccess',
+    $staging . DIRECTORY_SEPARATOR . 'config' . DIRECTORY_SEPARATOR . '.htaccess',
+);
 
 foreach (['README.md', 'INSTALL.md', 'hosting_check.php', 'AGENTS.md'] as $file) {
     $src = $root . DIRECTORY_SEPARATOR . $file;

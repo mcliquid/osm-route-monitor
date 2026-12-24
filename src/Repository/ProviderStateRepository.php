@@ -34,6 +34,9 @@ final class ProviderStateRepository
             self::time($data['circuit_open_until'] ?? null),
             self::time($data['last_request_at'] ?? null),
             (int) ($data['last_request_subsec'] ?? 0),
+            self::time($data['last_request_finished_at'] ?? null),
+            (int) ($data['last_request_finished_subsec'] ?? 0),
+            (bool) ($data['manual_block'] ?? false),
             is_string($data['last_error'] ?? null) ? $data['last_error'] : null,
         );
     }
@@ -62,13 +65,32 @@ final class ProviderStateRepository
         $this->meta->set($this->key($provider), json_encode($data, JSON_THROW_ON_ERROR));
     }
 
+    public function touchFinished(string $provider, DateTimeImmutable $now): void
+    {
+        $state = $this->get($provider);
+        $data = $this->encode($state);
+        $data['last_request_finished_at'] = Time::iso($now);
+        $data['last_request_finished_subsec'] = (int) $now->format('u');
+        $this->meta->set($this->key($provider), json_encode($data, JSON_THROW_ON_ERROR));
+    }
+
     public function recordSuccess(string $provider): void
     {
         $data = $this->encode($this->get($provider));
         $data['consecutive_failures'] = 0;
         $data['backoff_until'] = null;
         $data['circuit_open_until'] = null;
+        $data['manual_block'] = false;
         $data['last_error'] = null;
+        $this->meta->set($this->key($provider), json_encode($data, JSON_THROW_ON_ERROR));
+    }
+
+    public function recordManualBlock(string $provider, string $error): void
+    {
+        $data = $this->encode($this->get($provider));
+        $data['manual_block'] = true;
+        $data['consecutive_failures'] = max((int) ($data['consecutive_failures'] ?? 0), 1);
+        $data['last_error'] = mb_substr($error, 0, 500);
         $this->meta->set($this->key($provider), json_encode($data, JSON_THROW_ON_ERROR));
     }
 
@@ -101,6 +123,9 @@ final class ProviderStateRepository
             'circuit_open_until' => $state->circuitOpenUntil === null ? null : Time::iso($state->circuitOpenUntil),
             'last_request_at' => $state->lastRequestAt === null ? null : Time::iso($state->lastRequestAt),
             'last_request_subsec' => $state->lastRequestSubsec,
+            'last_request_finished_at' => $state->lastRequestFinishedAt === null ? null : Time::iso($state->lastRequestFinishedAt),
+            'last_request_finished_subsec' => $state->lastRequestFinishedSubsec,
+            'manual_block' => $state->manualBlock,
             'last_error' => $state->lastError,
         ];
     }

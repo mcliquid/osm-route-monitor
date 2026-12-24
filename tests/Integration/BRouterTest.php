@@ -292,7 +292,7 @@ final class BRouterTest extends TestCase
             self::fail('RoutingException expected');
         } catch (RoutingException $e) {
             self::assertSame(ErrorClass::CIRCUIT_OPEN, $e->class);
-            self::assertSame(86400, $e->retryAfterSeconds);
+            self::assertTrue($h2->state->get('brouter')->manualBlock);
             self::assertSame(1, $h2->client->count());
         }
     }

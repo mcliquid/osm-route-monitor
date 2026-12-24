@@ -5,9 +5,8 @@ Kurzanleitung für das ZIP-Paket `release.zip`. Ausführliche Hintergründe steh
 ## 1. Paket hochladen
 
 1. ZIP lokal mit `php tools/build_release.php` erzeugen (oder fertiges `release.zip` aus dem Release verwenden).
-2. Per FTP ins **Webroot der Subdomain** entpacken (Inhalt des ZIP, nicht den Ordner „osm-route-monitor“ als einzelne Ebene).
-3. **Document Root** der Subdomain auf den Ordner `public/` zeigen lassen (KAS / Domainverwaltung).  
-   Falls das nicht geht: alles hochladen und zusätzlich prüfen, dass `data/`, `config/`, `src/` per `.htaccess` nicht öffentlich erreichbar sind.
+2. Per FTP entpacken (Inhalt des ZIP, nicht den Ordner „osm-route-monitor“ als einzelne Ebene).
+3. **Document Root** der Subdomain **muss** auf den Ordner `public/` zeigen (KAS / Domainverwaltung). Andere Webroot-Konstellationen werden nicht unterstützt.
 
 ## 2. Konfiguration
 

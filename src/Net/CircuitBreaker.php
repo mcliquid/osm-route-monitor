@@ -41,6 +41,10 @@ final class CircuitBreaker
         $state = $this->state->get($provider);
         $now = $this->clock->now();
 
+        if ($state->manualBlock) {
+            throw new CircuitOpen($provider, $this->plus($now, self::MAX_OPEN_S * 365), 'blocked_403');
+        }
+
         if ($state->circuitOpenUntil !== null && $state->circuitOpenUntil > $now) {
             throw new CircuitOpen($provider, $state->circuitOpenUntil, 'circuit');
         }
@@ -87,12 +91,10 @@ final class CircuitBreaker
         }
     }
 
-    /** HTTP 403: probably blocked. Circuit open for 24 hours immediately, no retries. */
+    /** HTTP 403: blocked until manual release via the UI (no automatic expiry). */
     public function recordBlocked(string $provider, string $reason): void
     {
-        $failures = max($this->state->get($provider)->consecutiveFailures + 1, $this->policy->circuitFailures);
-        $until = $this->plus($this->clock->now(), self::MAX_OPEN_S);
-        $this->state->recordFailure($provider, $failures, null, $until, $reason);
+        $this->state->recordManualBlock($provider, $reason);
         $this->logger->error('provider blocked (403)', ['provider' => $provider]);
         $this->alerts->alert(
             'blocked_403',

@@ -46,7 +46,7 @@ final class RouteRecord
             $row['reference_id'] === null ? null : (int) $row['reference_id'],
             (string) $row['gpx_sha256'],
             (string) $row['gpx_original_name'],
-            (string) $row['gpx_geometry'],
+            (string) ($row['gpx_geometry'] ?? ''),
             (float) $row['gpx_length_m'],
             (int) $row['is_loop'] === 1,
             (string) $row['bbox'],

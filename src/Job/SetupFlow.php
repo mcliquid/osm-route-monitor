@@ -37,6 +37,7 @@ use App\Support\Clock;
 use App\Support\Logger;
 use App\Support\Time;
 use App\Support\ValidationException;
+use Throwable;
 
 /**
  * Setup of a route (SPECIFICATION section 5.3): plan waypoints, route, refine, build a candidate, confirm.
@@ -58,6 +59,7 @@ final class SetupFlow
         private readonly Logger $logger,
         private readonly PlannerConfig $planner,
         private readonly ChunkConfig $chunkConfig,
+        private readonly RunGuards $guards,
     ) {
     }
 
@@ -107,6 +109,10 @@ final class SetupFlow
 
     public function step(RunRecord $run, Budget $budget): StepResult
     {
+        if ($this->guards->abortIfExpired($run)) {
+            return StepResult::CONTINUE;
+        }
+
         return match ($run->status) {
             'waiting' => $this->beginRouting($run),
             'running' => $this->routeOrAdvance($run, $budget),
@@ -214,7 +220,13 @@ final class SetupFlow
             }
         }
 
-        return $this->finalize($run, $route, $plan, $assembled, $gpx);
+        try {
+            return $this->finalize($run, $route, $plan, $assembled, $gpx);
+        } catch (Throwable $e) {
+            $this->guards->recordLocalFailure($run, 'Setup-Abschluss fehlgeschlagen');
+
+            return StepResult::CONTINUE;
+        }
     }
 
     private function finalize(RunRecord $run, RouteRecord $route, WaypointPlan $plan, AssembledRoute $assembled, Track $gpx): StepResult

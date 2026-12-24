@@ -31,7 +31,9 @@ if ($lastCron !== null && $lastCron !== '') {
             <?php foreach ($providers as $name => $state): ?>
                 <li>
                     <strong><?= e($name) ?></strong>:
-                    <?php if ($state->circuitOpenUntil !== null): ?>
+                    <?php if ($state->manualBlock): ?>
+                        Manuell gesperrt (HTTP 403) – Freigabe in der Übersicht erforderlich
+                    <?php elseif ($state->circuitOpenUntil !== null): ?>
                         Circuit offen bis <?= e($fmt->dateTime(\App\Support\Time::iso($state->circuitOpenUntil))) ?>
                     <?php elseif ($state->backoffUntil !== null): ?>
                         Backoff bis <?= e($fmt->dateTime(\App\Support\Time::iso($state->backoffUntil))) ?>

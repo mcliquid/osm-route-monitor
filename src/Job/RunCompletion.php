@@ -9,6 +9,7 @@ use App\Db\Database;
 use App\Finding\FindingService;
 use App\Notify\Notifier;
 use App\Repository\ReferenceRecord;
+use App\Repository\RouteRepository;
 use App\Repository\RunRecord;
 use App\Repository\RunRepository;
 use App\Support\Clock;
@@ -24,6 +25,7 @@ final class RunCompletion
         private readonly Database $db,
         private readonly Clock $clock,
         private readonly RunRepository $runs,
+        private readonly RouteRepository $routes,
         private readonly Scheduler $scheduler,
         private readonly FindingService $findings,
         private readonly Notifier $notifier,
@@ -108,10 +110,23 @@ final class RunCompletion
 
     public function finishTechnical(RunRecord $run, string $message): void
     {
+        $nowIso = Time::iso($this->clock->now());
         if ($run->isSetup()) {
+            $this->db->transaction(function () use ($run, $message, $nowIso): void {
+                $fresh = $this->runs->find($run->id);
+                if ($fresh === null || !in_array($fresh->status, ['waiting', 'running'], true)) {
+                    return;
+                }
+                $this->runs->finish($run->id, 'failed', $nowIso, 'TECHNICAL', $message);
+                $route = $this->routes->find($run->routeId);
+                if ($route !== null && !in_array($route->status, ['active', 'paused'], true)) {
+                    $this->routes->setStatus($run->routeId, 'setup_failed', $nowIso);
+                }
+            });
+            $this->logger->warning('setup failed technically', ['run' => $run->id, 'message' => $message]);
+
             return;
         }
-        $nowIso = Time::iso($this->clock->now());
         $this->db->transaction(function () use ($run, $message, $nowIso): void {
             $fresh = $this->runs->find($run->id);
             if ($fresh === null || !in_array($fresh->status, ['waiting', 'running'], true)) {

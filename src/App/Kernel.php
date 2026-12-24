@@ -338,6 +338,21 @@ final class Kernel
             $c->get(Logger::class),
             $config->int('net.max_attempts'),
         ));
+        $c->set(RunCompletion::class, static fn (Container $c): RunCompletion => new RunCompletion(
+            $c->get(Database::class),
+            $c->get(Clock::class),
+            $c->get(RunRepository::class),
+            $c->get(RouteRepository::class),
+            $c->get(Scheduler::class),
+            $c->get(FindingService::class),
+            $c->get(Notifier::class),
+            $c->get(Logger::class),
+        ));
+        $c->set(RunGuards::class, static fn (Container $c): RunGuards => new RunGuards(
+            $c->get(Clock::class),
+            $c->get(RunRepository::class),
+            $c->get(RunCompletion::class),
+        ));
         $c->set(SetupFlow::class, static fn (Container $c): SetupFlow => new SetupFlow(
             $c->get(Database::class),
             $c->get(Clock::class),
@@ -353,20 +368,7 @@ final class Kernel
             $c->get(Logger::class),
             $c->get(PlannerConfig::class),
             $c->get(ChunkConfig::class),
-        ));
-        $c->set(RunCompletion::class, static fn (Container $c): RunCompletion => new RunCompletion(
-            $c->get(Database::class),
-            $c->get(Clock::class),
-            $c->get(RunRepository::class),
-            $c->get(Scheduler::class),
-            $c->get(FindingService::class),
-            $c->get(Notifier::class),
-            $c->get(Logger::class),
-        ));
-        $c->set(RunGuards::class, static fn (Container $c): RunGuards => new RunGuards(
-            $c->get(Clock::class),
-            $c->get(RunRepository::class),
-            $c->get(RunCompletion::class),
+            $c->get(RunGuards::class),
         ));
         $c->set(CheckFlow::class, static fn (Container $c): CheckFlow => new CheckFlow(
             $c->get(Database::class),
@@ -397,6 +399,7 @@ final class Kernel
             $c->get(Maintenance::class),
             $c->get(Notifier::class),
             $c->get(Logger::class),
+            $c->get(RunGuards::class),
         ));
     }
 

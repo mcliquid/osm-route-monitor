@@ -80,8 +80,11 @@ final class RouteComparator
         $classified = array_map(static fn (Deviation $d): Deviation => DeviationClassifier::classify($d, $c), $deviations);
         usort($classified, static fn (Deviation $a, Deviation $b): int => $a->refFromM <=> $b->refFromM ?: strcmp($a->kind, $b->kind));
 
-        $lengthGap = $cur->length() - $ref->length();
-        if ($classified === [] && $lengthGap > max(200.0, $ref->length() * 0.15)) {
+        $lengthGap = $current->length() - $reference->length();
+        $relativeThreshold = max(200.0, $reference->length() * 0.15);
+        $largeLengthGap = abs($lengthGap) > $relativeThreshold;
+        $smallExtra = $lengthGap > max($c->minStretchM, 55.0) && $lengthGap <= 200.0;
+        if ($classified === [] && ($largeLengthGap || $smallExtra)) {
             $classified[] = DeviationClassifier::classify(
                 self::deviation('detour', $reference, $current, $ref, $cur, $dRef, $dCur, 0.0, $ref->length(), 0.0, $cur->length(), $c),
                 $c,

@@ -137,7 +137,7 @@ return [
         'pause_s' => [
             'brouter' => 5,
         ],
-        'max_attempts' => 3,
+        'max_attempts' => 2,
         'backoff_base_s' => 60,
         'backoff_max_s' => 21600,
         'retry_after_cap_s' => 86400,

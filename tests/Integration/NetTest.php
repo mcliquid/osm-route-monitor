@@ -66,6 +66,20 @@ final class NetTest extends TestCase
         self::assertSame([], $h->sleeper->sleeps);
     }
 
+    public function testPauseIsMeasuredFromRequestCompletion(): void
+    {
+        $h = new NetHarness();
+        $h->client->pushStatus(200)->pushStatus(200);
+        $started = $h->clock->now();
+        $this->get($h);
+        $h->state->touch('brouter', $started);
+        $h->state->touchFinished('brouter', $started->modify('+3 seconds'));
+        $h->clock->advance('+3 seconds');
+        $this->get($h);
+
+        self::assertSame([5.0], $h->sleeper->sleeps);
+    }
+
     public function testPausesAreTrackedPerProvider(): void
     {
         $h = new NetHarness();
@@ -287,8 +301,7 @@ final class NetTest extends TestCase
         self::assertSame(403, $this->get($h)->status);
 
         $state = $h->state->get('brouter');
-        self::assertNotNull($state->circuitOpenUntil);
-        self::assertSame($h->clock->now()->getTimestamp() + 86400, $state->circuitOpenUntil->getTimestamp());
+        self::assertTrue($state->manualBlock);
         self::assertSame(['blocked_403'], $h->alerts->types());
         self::assertStringContainsString('gesperrt', $h->alerts->alerts[0]['text']);
 
@@ -298,6 +311,24 @@ final class NetTest extends TestCase
         } finally {
             self::assertSame(1, $h->client->count(), 'no retry after 403');
         }
+
+        $h->clock->advance('+10 days');
+        try {
+            $this->get($h);
+            self::fail('403 block must not expire automatically');
+        } catch (CircuitOpen $e) {
+            self::assertSame('blocked_403', $e->reason);
+        }
+
+        $h->state->recordSuccess('brouter');
+        $h->client->pushStatus(200);
+        self::assertSame(200, $this->get($h)->status);
+        self::assertFalse($h->state->get('brouter')->manualBlock);
+    }
+
+    public function testMaxTwoAttemptsPerChunkInDefaultPolicy(): void
+    {
+        self::assertSame(2, (int) ((require dirname(__DIR__, 2) . '/config/config.example.php')['net']['max_attempts'] ?? 0));
     }
 
     /** T-NET-07 */

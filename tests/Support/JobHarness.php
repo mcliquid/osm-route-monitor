@@ -227,6 +227,9 @@ final class JobHarness
         $chunkConfig = ChunkConfig::fromConfig($this->config);
         $compare = CompareConfig::fromConfig($this->config);
 
+        $completion = new RunCompletion($this->db, $this->clock, $this->runs, $this->routes, $this->scheduler, $this->findings, $this->notifier, $logger);
+        $guards = new \App\Job\RunGuards($this->clock, $this->runs, $completion);
+
         $this->setup = new SetupFlow(
             $this->db,
             $this->clock,
@@ -242,10 +245,8 @@ final class JobHarness
             $logger,
             $planner,
             $chunkConfig,
+            $guards,
         );
-
-        $completion = new RunCompletion($this->db, $this->clock, $this->runs, $this->scheduler, $this->findings, $this->notifier, $logger);
-        $guards = new \App\Job\RunGuards($this->clock, $this->runs, $completion);
 
         $this->checks = new CheckFlow(
             $this->db,
@@ -286,6 +287,7 @@ final class JobHarness
             $this->maintenance,
             $this->notifier,
             $logger,
+            $guards,
         );
     }
 

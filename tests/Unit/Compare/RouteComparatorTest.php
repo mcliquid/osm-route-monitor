@@ -296,6 +296,59 @@ final class RouteComparatorTest extends TestCase
         self::assertSame([CompareFactory::TAGS], $d->refWaytags);
     }
 
+    public function testCmp19SixtyMetreSpurOnFiveKilometresIsReported(): void
+    {
+        $waypoints = CompareFactory::points(0, 5000);
+        $reference = CompareFactory::line(CompareFactory::path([[0, 0], [5000, 0]]), $waypoints);
+        $currentLine = CompareFactory::line(
+            CompareFactory::path([[0, 0], [2500, 0], [2500, 30], [2500, 0], [5000, 0]]),
+            $waypoints,
+        );
+        $deviations = RouteComparator::compare($reference, $currentLine, new CompareConfig());
+
+        self::assertGreaterThan(55.0, $currentLine->length() - $reference->length());
+        self::assertNotEmpty($deviations);
+        self::assertGreaterThan(55.0, $deviations[0]->deltaLengthM());
+    }
+
+    public function testCmp20DoubleLoopVersusSingleLoopIsReported(): void
+    {
+        $loop = CompareFactory::path([[0, 0], [2000, 0], [2000, 1000], [0, 1000], [0, 0]]);
+        $track = new Track($loop);
+        $length = $track->length();
+        $single = $loop;
+        $double = [...$track->slice(0, $length), ...$track->slice(0, $length)];
+        $waypoints = [$loop[0], $loop[array_key_last($loop)]];
+        $reference = CompareFactory::line($single, $waypoints);
+        $current = CompareFactory::line($double, $waypoints);
+        $deviations = $this->compare($reference, $current);
+
+        self::assertNotEmpty($deviations);
+        $totalExtra = array_sum(array_map(static fn (Deviation $d): float => max(0.0, $d->deltaLengthM()), $deviations));
+        self::assertGreaterThan(3000.0, $totalExtra);
+    }
+
+    public function testCmp21UnchangedFiveKilometreRouteHasNoDeviation(): void
+    {
+        $waypoints = CompareFactory::points(0, 2500, 5000);
+        $line = CompareFactory::line(self::straight(5000), $waypoints);
+
+        self::assertSame([], $this->compare($line, $line));
+    }
+
+    public function testCmp22SmallGpsJitterOnFiveKilometresIsIgnored(): void
+    {
+        $metres = [];
+        for ($i = 0; $i <= 500; $i++) {
+            $metres[] = [$i * 10.0, 4.0 * sin($i * 1.4)];
+        }
+        $waypoints = CompareFactory::points(0, 5000);
+        $reference = CompareFactory::line(self::straight(5000), $waypoints);
+        $current = CompareFactory::line(GeoFactory::fromMetres($metres), $waypoints);
+
+        self::assertSame([], $this->compare($reference, $current));
+    }
+
     public function testCmp18LongRouteIsFastAndSmall(): void
     {
         $metres = [];
