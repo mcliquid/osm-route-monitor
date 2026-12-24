@@ -195,29 +195,9 @@ final class RouteController
     /** @param array<string,string> $params */
     public function delete(Request $request, array $params = []): Response
     {
-        return $this->mutate($params, function (int $id): string {
-            $this->service->delete($id);
-
-            return 'Die Route wurde in den Papierkorb verschoben.';
-        });
-    }
-
-    /** @param array<string,string> $params */
-    public function restore(Request $request, array $params = []): Response
-    {
-        return $this->mutate($params, function (int $id): string {
-            $this->service->restore($id);
-
-            return 'Die Route wurde wiederhergestellt.';
-        });
-    }
-
-    /** @param array<string,string> $params */
-    public function purge(Request $request, array $params = []): Response
-    {
         $id = (int) ($params['id'] ?? 0);
         try {
-            $this->service->purge($id, $request->postString('confirm_name') ?? '');
+            $this->service->delete($id, $request->postString('confirm_name') ?? '');
         } catch (RouteNotFound) {
             return $this->notFound();
         } catch (ValidationException $e) {

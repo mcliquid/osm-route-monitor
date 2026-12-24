@@ -7,7 +7,6 @@ namespace App\Ops;
 use App\App\Config;
 use App\Job\Budget;
 use App\Notify\Notifier;
-use App\Repository\HttpCacheRepository;
 use App\Repository\MaintenanceRepository;
 use App\Repository\RunRepository;
 use App\Support\Clock;
@@ -25,7 +24,6 @@ final class Maintenance
         private readonly Config $config,
         private readonly Clock $clock,
         private readonly MaintenanceRepository $maintenance,
-        private readonly HttpCacheRepository $cache,
         private readonly RunRepository $runs,
         private readonly Notifier $notifier,
         private readonly Logger $logger,
@@ -161,7 +159,6 @@ final class Maintenance
         if ($last !== null && Time::parse($last) > $now->modify('-20 hours')) {
             return;
         }
-        $this->cache->purgeExpired($now);
         $before = Time::iso($now->modify('-' . $this->config->int('retention.run_geometry_days') . ' days'));
         $purged = $this->runs->purgeGeometries($before);
         $this->maintenance->purgeLoginAttempts(Time::iso($now->modify('-1 day')));

@@ -69,9 +69,10 @@ final class NetTest extends TestCase
     public function testPausesAreTrackedPerProvider(): void
     {
         $h = new NetHarness();
-        $h->client->pushStatus(200)->pushStatus(200);
+        $h->client->pushStatus(200)->pushStatus(200)->pushStatus(200);
         $this->get($h);
-        $h->http->request('overpass', 'overpass', 'GET', 'https://overpass.test/api');
+        $h->clock->advance('+6 seconds');
+        $this->get($h);
 
         self::assertSame([], $h->sleeper->sleeps);
     }
@@ -123,9 +124,6 @@ final class NetTest extends TestCase
             self::assertSame(2, $h->client->count());
         }
 
-        // The probe bucket is separate, and the next UTC day starts a fresh budget.
-        $h->client->pushStatus(200);
-        $h->http->request('brouter', 'brouter_probe', 'HEAD', 'https://brouter.test/segments4/E0_N35.rd5');
         $h->clock->set('2027-01-16T00:06:00Z');
         $h->client->pushStatus(200);
         $this->get($h);
@@ -309,7 +307,7 @@ final class NetTest extends TestCase
         $h->client->pushStatus(200)->pushStatus(200)->pushStatus(200);
         $h->http->request('brouter', 'brouter', 'GET', self::URL);
         $h->clock->advance('+10 seconds');
-        $h->http->request('brouter', 'brouter_probe', 'HEAD', 'https://brouter.test/segments4/E0_N35.rd5');
+        $h->http->request('brouter', 'brouter', 'GET', self::URL);
         $h->clock->advance('+10 seconds');
         $h->http->request('brouter', 'brouter', 'GET', self::URL, ['User-Agent' => 'evil', 'Accept' => 'application/json']);
 

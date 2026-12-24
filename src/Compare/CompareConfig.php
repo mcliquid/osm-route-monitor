@@ -7,7 +7,7 @@ namespace App\Compare;
 use App\App\Config;
 
 /**
- * Parameters of the route comparison (config group "compare" plus attribution.bbox_buffer_m).
+ * Parameters of the route comparison (config group "compare").
  * The defaults equal config/config.example.php.
  */
 final class CompareConfig
@@ -46,7 +46,7 @@ final class CompareConfig
             $config->float('compare.major_delta_m'),
             $config->float('compare.major_ref_length_m'),
             $config->float('compare.waypoint_shift_m'),
-            $config->float('attribution.bbox_buffer_m'),
+            100.0,
         );
     }
 }

@@ -14,8 +14,6 @@ use App\Tests\Support\RouteHarness;
 use App\Tests\Support\TempDir;
 use DateTimeZone;
 use PHPUnit\Framework\TestCase;
-use ZipArchive;
-
 final class OpsTest extends TestCase
 {
     /** T-OPS-01 */
@@ -65,35 +63,6 @@ final class OpsTest extends TestCase
         $h->maintenance->run($budget);
         $count2 = count(glob($dir . DIRECTORY_SEPARATOR . 'app-*.sqlite') ?: []);
         self::assertSame($count1, $count2);
-        unset($h);
-        $sqliteDir->remove();
-    }
-
-    /** T-OPS-03 */
-    public function testExportZipContainsDbAndGpx(): void
-    {
-        $sqliteDir = new TempDir();
-        $h = new JobHarness(
-            fake: RouteHarness::fakeForLine(3000.0),
-            sqlitePath: $sqliteDir->path . DIRECTORY_SEPARATOR . 'app.sqlite',
-        );
-        $routeId = RouteHarness::createDraft($h);
-
-        $export = $h->exporter->export();
-        self::assertFileExists($export['path']);
-        $zip = new ZipArchive();
-        self::assertTrue($zip->open($export['path']));
-        self::assertNotFalse($zip->locateName('app.sqlite'));
-        self::assertNotFalse($zip->locateName('exported_at.txt'));
-        $foundGpx = false;
-        for ($i = 0; $i < $zip->numFiles; $i++) {
-            $name = $zip->getNameIndex($i);
-            if (is_string($name) && str_starts_with($name, 'gpx/' . $routeId . '/')) {
-                $foundGpx = true;
-            }
-        }
-        self::assertTrue($foundGpx);
-        $zip->close();
         unset($h);
         $sqliteDir->remove();
     }

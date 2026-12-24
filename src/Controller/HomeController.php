@@ -45,7 +45,7 @@ final class HomeController
             ];
         }
         $usage = [];
-        foreach (['brouter', 'brouter_probe', 'overpass', 'osm_api'] as $key) {
+        foreach (['brouter'] as $key) {
             $usage[$key] = ['used' => $this->usage->used($key), 'limit' => $this->usage->limit($key)];
         }
         $providerRows = [];
@@ -57,7 +57,6 @@ final class HomeController
             'title' => 'Übersicht',
             'rows' => $rows,
             'routes' => $this->routes->listActive(),
-            'trash' => $this->routes->listDeleted(),
             'providers' => $providerRows,
             'usage' => $usage,
             'lastCron' => $this->maintenance->lastCronAt(),

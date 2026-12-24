@@ -63,8 +63,6 @@ final class FindingTest extends TestCase
             [$finding['id']],
         );
         self::assertNotNull($event);
-        $attr = $h->db->fetchOne('SELECT status FROM attributions WHERE deviation_id = ?', [$finding['latest_deviation_id']]);
-        self::assertContains($attr['status'] ?? '', ['pending', 'done', 'skipped_limit', 'skipped_disabled']);
     }
 
     /** T-FIND-02 */

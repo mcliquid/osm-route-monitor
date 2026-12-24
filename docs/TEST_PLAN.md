@@ -1,6 +1,10 @@
+> **Historisch / nicht normativ.** Dieses Dokument beschreibt den früheren Re-Audit- oder Sanierungsplan vor dem Scope-Reset. Maßgeblich ist [SCOPE_RESET.md](SCOPE_RESET.md).
 # OSM Route Monitor – Testplan
 
-Stand: 2026-12-16 · Status: verbindlich
+Stand: 2026-12-24 (Block R0) · Status: Zielstand, Entwurf bis zur Abnahme von R0
+
+> Ergänzend und bei Widerspruch vorrangig: [REAUDIT_TEST_PLAN.md](REAUDIT_TEST_PLAN.md). Mit „(R…)“ gekennzeichnete Erwartungen gelten ab diesem Block; vorher prüfen die vorhandenen Tests das bisherige Verhalten.
+
 Bezug: [SPECIFICATION.md](SPECIFICATION.md) (Abschnittsnummern in Klammern) · [ARCHITECTURE.md](ARCHITECTURE.md)
 
 ---
@@ -13,14 +17,14 @@ Bezug: [SPECIFICATION.md](SPECIFICATION.md) (Abschnittsnummern in Klammern) · [
 | Integration | PHPUnit + SQLite `:memory:` (bzw. temp. Datei für Lock-Tests) | Repositories, Migrator, Trigger, JobRunner, Scheduler, FindingService, Notifier, Controller (über Kernel mit simuliertem Request) | `FakeHttpClient` / `FakeRoutingProvider` mit Fixtures |
 | Statische Analyse | PHPStan Level 6, `php -l` | gesamtes `src/` | – |
 | Manuelle Abnahme | Browser + Hosting | UI, Karten, JOSM-Links, Mail, Cron | echte Dienste, nur Schritt 12 |
-| Smoke-Test Hosting | `tools/smoke_test.php` | FEASIBILITY §8 | echte Dienste, wenige Requests |
+| Smoke-Test Hosting | `tools/smoke_test.php`, ab R11 `smoke.php` | FEASIBILITY §8, Arch §10.1 | echte Dienste, wenige Requests, nur nach eigener Freigabe |
 
 **Regeln**
-- Automatisierte Tests machen **niemals** echte Netzwerk-Requests. `HttpClient` ist in Tests immer ein Fake; ein Test-Bootstrap setzt eine Guard-Implementierung, die bei echtem Zugriff eine Exception wirft.
+- Automatisierte Tests machen **niemals** echte Netzwerk-Requests. `HttpClient` ist in Tests immer ein Fake; ein Test-Bootstrap sperrt HTTP(S)-Streams. Das erfasst cURL nicht; ab R1a sperrt CI das Netz auf Betriebssystemebene.
 - Zeit nur über `FrozenClock`.
 - Zufall (Jitter, Tokens) über injizierbaren `Random`-Dienst mit festem Seed in Tests.
 - Ziel-Abdeckung: `Geo`, `Compare`, `Planning`, `Finding` ≥ 90 % Zeilen; gesamt ≥ 75 %.
-- Ausführung: `vendor/bin/phpunit` und `vendor/bin/phpstan analyse` lokal; beide grün ist Voraussetzung für jeden Implementierungsschritt.
+- Ausführung: `vendor/bin/phpunit` und `vendor/bin/phpstan analyse` lokal; beide grün ist Voraussetzung für jeden Implementierungsschritt. Bekannte Fehler während der Sanierung stehen ausschließlich in der geprüften Ausnahmeliste (REAUDIT_TEST_PLAN §2).
 
 ---
 
@@ -71,7 +75,7 @@ Format: ID – Beschreibung – erwartetes Ergebnis. (P1 = muss vor Abnahme des 
 | T-SEC-11 | Header-Injection: Routenname mit `\r\nBcc:` im Mail-Betreff | Zeilenumbrüche entfernt |
 | T-SEC-12 | `HttpClient`-Konfiguration | nur HTTPS-Protokoll erlaubt, kein Follow-Location; keine Request-URL aus Nutzereingaben (Code-Review-Checkliste) |
 | T-DB-01 | Migrator auf leerer DB | alle Tabellen; jede Migrationsdatei (`001_init`, `002_fix_purge_triggers`, …) in `schema_migrations` eingetragen; zweiter Lauf idempotent |
-| T-DB-02 | Update der Geometrie einer bestätigten Referenz | Exception „confirmed reference is immutable“ |
+| T-DB-02 | Update **jeder** Spalte einer bestätigten Referenz, auch über `REPLACE` (R2b) | Exception; erlaubt ist nur `confirmed → superseded` |
 | T-DB-03 | Löschen einer bestätigten Referenz ohne Soft-Delete der Route | Exception; mit `deleted_at` → Kaskade erfolgreich |
 | T-DB-04 | Zweiter aktiver Lauf für gleiche Route | Unique-Verletzung → Service meldet „läuft bereits“ |
 | T-CFG-01 | Pflichtschlüssel fehlt / Token zu kurz / Intervall außerhalb | verständliche Exception beim Start |
@@ -91,7 +95,7 @@ Format: ID – Beschreibung – erwartetes Ergebnis. (P1 = muss vor Abnahme des 
 | T-GPX-03 | `xxe.gpx`, `billion_laughs.gpx` | abgelehnt (DOCTYPE), keine Datei gelesen, Laufzeit < 1 s |
 | T-GPX-04 | Kein `gpx`-Root, leer, ungültige Koordinaten, > max_points, > max_bytes, < 1 km | jeweilige deutsche Fehlermeldung |
 | T-GPX-05 | Ausreißer (`spike.gpx`) | Punkt entfernt, Länge plausibel |
-| T-GPX-06 | Rundkurserkennung | `loop_10km` → true, `simple_line` → false |
+| T-GPX-06 | Rundkurserkennung | `loop_10km` → true, `simple_line` → false; Länge ≤ 1 000 m → false (R7) |
 | T-GPX-07 | GpxWriter → Parser Roundtrip | identische Koordinaten (6 Dezimalen), valides GPX 1.1 |
 
 ### 3.3 Routenverwaltung (Schritt 3)
@@ -101,19 +105,19 @@ Format: ID – Beschreibung – erwartetes Ergebnis. (P1 = muss vor Abnahme des 
 | T-ROUTE-01 | Upload gültig | Route `draft`, Datei unter `data/gpx/<id>/<sha256>.gpx`, Originalbytes identisch |
 | T-ROUTE-02 | Originaldateiname `../../evil.php` | Dateiname wird nicht verwendet; Datei liegt korrekt |
 | T-ROUTE-03 | Umbenennen, Intervall ändern | `next_check_at` gemäß §4.3 |
-| T-ROUTE-04 | Soft-Delete, Wiederherstellen, Endgültig löschen (mit Namensbestätigung) | Zustände korrekt, GPX-Verzeichnis entfernt, Kaskade |
-| T-ROUTE-05 | Downloads original/reference/current | Original bytegleich; andere valides GPX; 404 wenn nicht vorhanden |
+| T-ROUTE-04 | Soft-Delete, Wiederherstellen, Endgültig löschen (mit Namensbestätigung) | Zustände korrekt, Kaskade; GPX-Dateien entfernt (ab R2a durch den Wartungsschritt nach 24 h) |
+| T-ROUTE-05 | Downloads original/reference/current | Original bytegleich; andere valides GPX; 404 wenn nicht vorhanden oder ohne belegten vollen Umfang (R6) |
 
 ### 3.4 Netz und BRouter (Schritt 4)
 
 | ID | Fall | Erwartung |
 |---|---|---|
-| T-NET-01 | Zwei Requests direkt hintereinander, Pause 5 s, Budget reicht | zweiter wartet ≥ 5 s (FrozenClock/Sleeper-Fake) |
+| T-NET-01 | Zwei Requests direkt hintereinander, Pause 5 s, Budget reicht | zweiter startet ≥ 5 s nach dem **Ende** des ersten (FrozenClock/Sleeper-Fake) |
 | T-NET-02 | Pause passt nicht ins Budget | kein Request, Slice endet |
-| T-NET-03 | Tageslimit erreicht | `LIMIT_REACHED`, kein Request |
+| T-NET-03 | Tages- oder Wochenmenge (R5a) erreicht | `LIMIT_REACHED`, kein Request |
 | T-NET-04 | 429 mit `Retry-After: 120` / HTTP-Datum / fehlend | `backoff_until` korrekt; fehlend → Backoff-Formel |
 | T-NET-05 | 5 aufeinanderfolgende Fehler | Circuit offen 1 h, eine Alert-Mail; nach Ablauf 1 Probe-Request; erneuter Fehler → 2 h |
-| T-NET-06 | 403 | Circuit 24 h, Alert „blocked_403“, keine Retries |
+| T-NET-06 | 403 | bis R5b: Circuit 24 h; ab R5b: gesperrt bis zur Freigabe durch den Nutzer; Alert „blocked_403“, keine Retries |
 | T-NET-07 | User-Agent | `OSM-Route-Monitor/<version> (+<contact_url>)` auf allen Requests |
 | T-BR-01 | `palma_2pts.geojson` parsen | Geometrie, Länge = `track-length`, Engine = `creator`, Way-Segmente über Header-Namen |
 | T-BR-02 | `messages` mit vertauschter Spaltenreihenfolge | identisches Ergebnis |
@@ -133,7 +137,7 @@ Format: ID – Beschreibung – erwartetes Ergebnis. (P1 = muss vor Abnahme des 
 | T-PLAN-05 | Rundkurs | Start- und Endpunkt vorhanden, auch wenn < 300 m auseinander |
 | T-PLAN-06 | Kurze Route 3 km | nur Start und Ziel |
 | T-PLAN-07 | Chunks bei 64 Punkten, 312 km | 7 Chunks, je ≤ 15 Punkte, ≤ 50 km, Nachbar-Chunks teilen Grenzpunkt |
-| T-PLAN-08 | Leg > 50 km | eigener Chunk + Warnung |
+| T-PLAN-08 | Leg > 50 km | bis R6 eigener Chunk + Warnung; ab R6 geteilt oder abgelehnt |
 | T-PLAN-09 | Verfeinerung: Fake-Route weicht 2 km vom GPX ab | neuer Punkt in der Mitte der Divergenz; Neuberechnung beseitigt Divergenz |
 | T-PLAN-10 | Verfeinerung: Divergenz enthält bereits Stützpunkt | kein neuer Punkt, Kennzeichnung „falscher Weg?“ |
 | T-PLAN-11 | Projektion | projizierte Punkte liegen < 0,5 m auf der Route; `ref_pos_m` monoton steigend |
@@ -144,15 +148,15 @@ Format: ID – Beschreibung – erwartetes Ergebnis. (P1 = muss vor Abnahme des 
 | ID | Fall | Erwartung |
 |---|---|---|
 | T-JOB-01 | Zwei gleichzeitige Slices (zwei PDO-Verbindungen auf Temp-Datei) | nur einer erhält Lease; anderer 204 ohne Arbeit |
-| T-JOB-02 | Abgelaufene Lease (Prozess „gestorben“) | neuer Slice übernimmt |
+| T-JOB-02 | Abgelaufene Lease (Prozess „gestorben“) | neuer Slice übernimmt mit höherer Epoche; der alte kann nichts mehr schreiben (R3) |
 | T-JOB-03 | Budget 20 s, Fake-Requests à 4 s + 5 s Pause | max. 2 Requests im Slice; Fortsetzung im nächsten |
 | T-JOB-04 | Abbruch mitten im Request (Exception simuliert) | Chunk bleibt `pending`, `attempts` erhöht, nächster Slice setzt fort |
 | T-JOB-05 | Idempotenz: Slice zweimal mit identischem Zustand | keine doppelten Chunks/Abweichungen/Events |
 | T-SETUP-01 | Setup komplett mit FakeProvider | Kandidat mit allen Feldern, Route `awaiting_confirmation`, ≤ 3 Pässe |
 | T-SETUP-02 | Bestätigen ohne Checkbox | abgelehnt |
 | T-SETUP-03 | Bestätigen | Transaktion: alte Referenz `superseded`, alte Meldungen `superseded`, Status `active`, `next_check_at` = now + 7 d + Jitter ≤ 120 min |
-| T-SETUP-04 | Stützpunkte manuell verschoben | neuer Satz `manual`, nur betroffene Chunks neu geroutet |
-| T-SETUP-05 | Setup mit dauerhaft transienten Fehlern | `setup_failed`, keine Referenz, Button „erneut“ |
+| T-SETUP-04 | Stützpunkte manuell verschoben | neuer Satz `manual`, **alle** Chunks neu geroutet (R6) |
+| T-SETUP-05 | Setup mit dauerhaft transienten Fehlern | `setup_failed` ohne Referenz, sonst Status davor (R4b); Button „erneut“ |
 | T-SETUP-06 | Rebase während aktive Prüfungen laufen | alte Referenz bleibt aktiv bis Bestätigung |
 
 ### 3.7 Vergleich (Schritt 7) – kritischste Gruppe
@@ -170,15 +174,15 @@ Alle Fälle mit synthetischen Geometrien in Metern (lokale Projektion), danach m
 | T-CMP-07 | Umleitung über Leg-Grenze (Stützpunkt bleibt gleich) | 1 Abweichung (vereinigt) |
 | T-CMP-08 | Rundkurs mit Selbstkreuzung, Umleitung nahe der Kreuzung | genau 1 Abweichung am richtigen Ast |
 | T-CMP-09 | Hin-und-zurück: aktuelle Route lässt die Stichstraße aus | Abweichung über gesamte Stichstraße (ref_length ≈ 2 × Stich) |
-| T-CMP-10 | Aktuelle Route fügt Stichschleife ein, Referenz unverändert | Abweichung mit Referenzintervall Länge 0, `cur_length` > 0 |
+| T-CMP-10 | Aktuelle Route fügt Stichschleife ein, Referenz unverändert | Art „zusätzlich“; Referenzbereich ≤ 15 m, richtige Mehrlänge, mögliche Lagen angegeben (R7) |
 | T-CMP-11 | Serpentinen 30 m Abstand, keine Änderung | 0 Abweichungen (keine Fehlzuordnung auf Nachbarast) |
 | T-CMP-12 | Serpentinen, ein Ast gesperrt → Umleitung | Abweichung erkannt (kein False Negative durch Nachbarast) |
 | T-CMP-13 | Stützpunkt springt auf Parallelweg 20 m | `waypoint_shift`, `major` |
-| T-CMP-14 | Stützpunkt nicht auffindbar | `waypoint_shift`, Legs zusammengelegt, kein Absturz |
-| T-CMP-15 | Rauschen ± 5 m auf aktueller Linie | 0 Abweichungen (Hysterese) |
-| T-CMP-16 | Werte genau auf Schwellen (25 m, 12 m, 50 m Länge) | dokumentiertes Grenzverhalten (> statt ≥) |
+| T-CMP-14 | Stützpunkt nicht auffindbar | `waypoint_shift` mit unbekanntem Abstand, kein Absturz |
+| T-CMP-15 | Rauschen ± 5 m auf aktueller Linie | 0 Abweichungen außer Hinweis „Länge geändert“ (R7) |
+| T-CMP-16 | Werte knapp unter und über den Schwellen (seitlich 25 m, Länge 50 m) in 100 Lagen | nie bzw. immer gemeldet, unabhängig von der Lage der Abtastpunkte (R7) |
 | T-CMP-17 | Way-Tags: Umleitung über `highway=track` | `major`, Titel enthält Tag-Wechsel |
-| T-CMP-18 | Performance: 312 km, beide Routen 10 m resampelt | < 3 s und < 128 MB auf PHP 8.2 (Testsystem) |
+| T-CMP-18 | Performance: 312 km, beide Routen 10 m resampelt | < 5 s und `memory_limit=128M` im **vollständigen** Slice (R7b); Hosting-Eignung nur über G1 |
 | T-CMP-19 | Teilergebnis: Chunk 3 `failed_transient` | nur übrige Chunks verglichen; Meldungen in Chunk 3 unverändert |
 
 ### 3.8 Zeitplanung und Meldungen (Schritt 8)
@@ -186,14 +190,14 @@ Alle Fälle mit synthetischen Geometrien in Metern (lokale Projektion), danach m
 | ID | Fall | Erwartung |
 |---|---|---|
 | T-SCHED-01 | Route fällig außerhalb `scheduled_window` | nicht eingereiht; im Fenster → eingereiht |
-| T-SCHED-02 | Drei Routen gleichzeitig fällig | sequentiell, nie zwei in `routing` |
+| T-SCHED-02 | Drei Routen gleichzeitig fällig | nie zwei **Anfragen** zugleich; mehrere wartende Läufe erlaubt (R4b) |
 | T-SCHED-03 | Nach Abschluss (geplant) | `next_check_at = finished + 7 d` |
 | T-SCHED-04 | Nach manueller Prüfung am Tag 3 | `next_check_at = finished + 7 d` (nicht alter Termin) |
-| T-SCHED-05 | Datenstand unverändert, Engine/Profil wie Referenz, letzter Voll-Lauf < 28 d | `skipped_unchanged`, 0 Routing-Requests, Termin +7 d, Meldungen unverändert |
-| T-SCHED-06 | Datenstand unverändert, aber letzter Routing-Lauf > 28 d | volles Routing |
-| T-SCHED-07 | Profil-Hash geändert | volles Routing, `engine_changed` |
-| T-SCHED-08 | `failed_technical` 1×, 2×, 3× | Retry +6 h, +24 h, dann Intervall + Alert |
-| T-SCHED-09 | Manuelle Limits: 3. Prüfung am Tag, < 30 min Abstand, 11. global, Lauf aktiv, Route pausiert | jeweils abgelehnt mit Meldung, kein Lauf |
+| T-SCHED-05 | Datenstand, Engine und Profil unverändert (R6) | volles Routing, nie `skipped_unchanged` |
+| T-SCHED-06 | entfällt mit R6 | – |
+| T-SCHED-07 | Profil-Hash geändert | volles Routing, Hinweis gegenüber der **Referenz** |
+| T-SCHED-08 | technische Lücken 1×, 2×, 3×, teilweise und vollständig gemischt | Folgeprüfung +6 h, +24 h, dann Intervall + Alert (R6) |
+| T-SCHED-09 | Manuelle Limits: 3. Prüfung am Tag, < 30 min Abstand, 11. global, Lauf aktiv, Route pausiert | jeweils abgelehnt mit Meldung, kein Lauf; ebenso, wenn die freie Menge nicht für alle Chunks reicht (R4b) |
 | T-SCHED-10 | Manueller Lauf vs. geplanter in Queue | manueller zuerst |
 | T-FIND-01 | Neue Abweichung | Meldung `open`, Event `detected`, Attribution `pending` |
 | T-FIND-02 | Gleiche Abweichung nächster Lauf | kein neuer Datensatz, Event `seen`, keine Mail |
@@ -222,7 +226,7 @@ Alle Fälle mit synthetischen Geometrien in Metern (lokale Projektion), danach m
 | T-ATTR-07 | Gleicher `query_hash` | kein zweiter Request (Cache) |
 | T-ATTR-08 | Overpass 429/504 | Backoff, `attempts`; nach `wait_hours` Mail ohne Ursachen |
 | T-ATTR-09 | Changeset-Metadaten | max. 5 Requests, Cache-Treffer → 0 Requests; `osm_api.enabled=false` → 0 |
-| T-ATTR-10 | `likely_cause` | `osm_change` / `engine_or_profile_change` / `no_osm_change_found` korrekt |
+| T-ATTR-10 | `likely_cause` | `osm_change` / `engine_or_profile_change` / `no_osm_change_found` / `unknown` korrekt; „keine Änderung“ nur mit belegtem Fenster (R8) |
 | T-ATTR-11 | LinkBuilder | alle URLs aus §11.5 exakt; Parameter URL-kodiert |
 | T-ATTR-12 | Großes adiff (10 MB synthetisch) | Speicher < 64 MB (Streaming) |
 
@@ -233,7 +237,7 @@ Alle Fälle mit synthetischen Geometrien in Metern (lokale Projektion), danach m
 | T-NOTIFY-01 | Lauf mit 2 neuen major, 1 minor, 1 resolved | genau 1 Mail; minor nur bei `notify_minor` |
 | T-NOTIFY-02 | Lauf ohne mail-würdige Ereignisse | keine Mail |
 | T-NOTIFY-03 | `mail()` liefert false | `failed`, Retry im nächsten Slice, max. 3 |
-| T-NOTIFY-04 | Mail-Tageslimit | `suppressed`, UI-Hinweis |
+| T-NOTIFY-04 | Mail-Tageslimit | bis R9 `suppressed`, ab R9 weiter wartend; UI-Hinweis |
 | T-NOTIFY-05 | Betreff mit Umlauten | korrekt MIME-kodiert |
 | T-NOTIFY-06 | RSS | valides RSS 2.0 (XML-Parser), 50 Einträge, `guid` stabil, Sonderzeichen escaped, 304 bei ETag |
 | T-NOTIFY-07 | Technical Alert zweimal in 24 h | eine Mail |
@@ -242,30 +246,26 @@ Alle Fälle mit synthetischen Geometrien in Metern (lokale Projektion), danach m
 
 | ID | Fall | Erwartung |
 |---|---|---|
-| T-OPS-01 | Tägliches Backup | `VACUUM INTO` erzeugt Datei, `integrity_check` ok, Rotation 14/8 |
+| T-OPS-01 | Tägliches Backup | ab R2a ZIP mit Datenbank, GPX und Manifest, erneut geöffnet und geprüft; Rotation 14/8 |
 | T-OPS-02 | Backup zweimal am Tag | nur einmal |
 | T-OPS-03 | Export-ZIP | enthält DB-Snapshot + GPX; nur eingeloggt |
 | T-OPS-04 | Retention | Lauf-Geometrien > 90 d auf NULL, außer von nicht-`resolved` Meldungen referenziert |
-| T-OPS-05 | Restore: Backup-Datei als `app.sqlite` | App startet, Migrator ok, Daten vorhanden |
+| T-OPS-05 | Restore | bis R10 Backup-Datei als `app.sqlite`; ab R10 über neue Generation mit Abbruch an jedem Schritt (T-GEN) |
 
 ---
 
 ## 4. Ressourcen-Verbrauchstest (automatisiert)
 
-`tests/Integration/ApiBudgetTest.php` simuliert 365 Tage mit `FrozenClock` und Cron alle 10 min für:
-- **A:** 1 Route 312 km, Datenstand ändert sich täglich.
-- **B:** 10 Routen à 312 km, Datenstand täglich geändert, keine manuellen Prüfungen.
-- **C:** wie B, Datenstand ändert sich nur alle 14 Tage.
+`tests/Integration/ApiBudgetTest.php` simuliert heute 365 Tage mit `FrozenClock`. Ab R6 gilt der erweiterte Umfang T-LOAD (REAUDIT_TEST_PLAN §4.4):
 
-Erwartung (Assertions):
+| Szenario | Erwartung |
+|---|---|
+| A: 1 Route, 7 Chunks, unveränderte Daten | 52 × 7 = 364 (± 7) Routing-Anfragen im Jahr, nie 0 je Prüfung |
+| B: 9 Routen à 8 Chunks | ≤ 50 je Tag, ≤ 150 je sieben Tage, jede Route spätestens nach 8 Tagen geprüft |
+| C: wie B mit 5 und 20 % technischen Fehlern, höchster manueller Last, wöchentlichem Setup, 48 h Ausfall | dieselben Grenzen; reguläre Prüfungen kommen weiter voran |
+| D: 8 Routen à 15 Chunks | Aufnahme der letzten Route abgelehnt |
 
-| Szenario | BRouter-Requests/Jahr | max. pro Tag | parallele Requests |
-|---|---|---|---|
-| A | 52 × 7 = 364 (± 7) | ≤ 7 | 0 (nie > 1 gleichzeitig) |
-| B | 3 640 (± 70) | ≤ `limits.brouter_per_day` | 0 |
-| C | ≈ 1 820 + Zwangsläufe nach 28 Tagen (ca. 50 % der Läufe `skipped_unchanged`); jeder Lauf beginnt mit HEAD | ≤ `limits.brouter_per_day` | 0 |
-
-Zusätzlich: Mindestpause zwischen zwei BRouter-Requests ist in allen Szenarien ≥ `net.pause_s.brouter`.
+In allen Szenarien: nie zwei Anfragen zugleich, Mindestpause ab Ende der letzten Anfrage. Ein Szenario mit zehn Routen ist durch die Vorgabe „weniger als zehn“ entfallen.
 
 ---
 
@@ -285,13 +285,13 @@ Zusätzlich: Mindestpause zwischen zwei BRouter-Requests ist in allen Szenarien 
 
 | ID | Szenario | Akzeptanzkriterium |
 |---|---|---|
-| E2E-01 | Mallorca-312-GPX hochladen → Setup → Bestätigung | Kandidat in ≤ 21 BRouter-Requests und ≤ 60 min (Cron 10 min); GPX↔Referenz-Divergenzen sichtbar; Bestätigung setzt Termin in 7 Tagen |
-| E2E-02 | Manuelle Prüfung direkt nach Bestätigung | `skipped_unchanged` (oder bei neuem Datenstand: 0 Abweichungen) |
+| E2E-01 | Mallorca-312-GPX hochladen → Setup → Bestätigung | Anfragen = Chunks je Durchgang × Durchgänge + Wiederholungen, wie angezeigt; Dauer wird gemessen, nicht vorgegeben; GPX↔Referenz-Divergenzen sichtbar; Bestätigung setzt Termin in 7 Tagen |
+| E2E-02 | Manuelle Prüfung direkt nach Bestätigung | vollständiges Routing, voller Umfang, erwartungsgemäß 0 Abweichungen |
 | E2E-03 | Simulierte Abweichung: Provider-URL auf lokalen Mock (Staging-Konfig) mit geänderter Geometrie | Meldung, Mail, RSS-Eintrag, Karte zeigt beide Teile |
 | E2E-04 | Akzeptieren, Ignorieren mit Datum, OSM-Fehler, Erneut prüfen auf Meldung | Zustände und Historie korrekt; erneut prüfen respektiert Limits |
 | E2E-05 | Abweichung verschwindet im Mock | `resolved` + Mail |
 | E2E-06 | Provider nicht erreichbar (falsche URL) | keine Meldung; nach 5 Fehlern Alert-Mail; UI zeigt Circuit offen |
-| E2E-07 | 10 Routen angelegt (Kopien mit Versatz) | über 7 Tage max. 1 Request gleichzeitig, Gesamtverbrauch ≤ 70 + Setup |
+| E2E-07 | 9 Routen angelegt (Kopien mit Versatz, örtlicher Testserver) | über 7 Tage max. 1 Request gleichzeitig, Tages- und Wochenmenge eingehalten |
 | E2E-08 | Backup/Restore-Probe | Wiederherstellung nach README in < 15 min |
 
-**Definition of Done (MVP):** Alle P1-Tests (alle Tabellen in §3) grün, PHPStan Level 6 ohne Fehler, Szenarien E2E-01 bis E2E-08 bestanden und protokolliert, Go-Bedingungen G1–G3 aus FEASIBILITY §9 erfüllt.
+**Interne Abnahme:** alle P1-Tests und REAUDIT_TEST_PLAN §8 grün, PHPStan Level 6 ohne Fehler, unabhängiges Re-Audit. **Produktionsfreigabe:** zusätzlich E2E-01 bis E2E-08 protokolliert und G1–G5 aus FEASIBILITY §9. Die interne Abnahme hängt nicht von externen Nachweisen ab und ersetzt sie nicht.

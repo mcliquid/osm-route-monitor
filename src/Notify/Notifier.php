@@ -6,8 +6,6 @@ namespace App\Notify;
 
 use App\App\Config;
 use App\Compare\DeviationClassifier;
-use App\Repository\AttributionRepository;
-use App\Repository\ChangesetRepository;
 use App\Repository\DeviationRepository;
 use App\Repository\FindingEventRecord;
 use App\Repository\FindingRecord;
@@ -43,8 +41,6 @@ final class Notifier
         private readonly NotificationRepository $notifications,
         private readonly FindingRepository $findings,
         private readonly DeviationRepository $deviations,
-        private readonly AttributionRepository $attributions,
-        private readonly ChangesetRepository $changesets,
         private readonly RouteRepository $routes,
         private readonly RunRepository $runs,
         private readonly Mailer $mailer,
@@ -250,61 +246,10 @@ final class Notifier
             }
             $lines[] = '   Wege vorher: ' . ($deviation->refWaytags === [] ? '–' : implode(' | ', $deviation->refWaytags));
             $lines[] = '   Wege jetzt: ' . ($deviation->curWaytags === [] ? '–' : implode(' | ', $deviation->curWaytags));
-            $causes = $this->causes($deviation->id);
-            if ($causes !== []) {
-                $lines[] = '   Mögliche Ursachen:';
-                foreach ($causes as $cause) {
-                    $lines[] = '   - ' . $cause;
-                }
-            }
         }
         $lines[] = '   Meldung: ' . $this->url('/findings/' . $finding->id);
 
         return implode("\n", $lines);
-    }
-
-    /** @return list<string> top 3 candidate changesets as text */
-    private function causes(int $deviationId): array
-    {
-        $attribution = $this->attributions->forDeviation($deviationId);
-        if ($attribution === null || $attribution->status !== 'done') {
-            return [];
-        }
-        $out = [];
-        $seen = [];
-        $candidates = $this->attributions->candidates($attribution->id);
-        $changesets = $this->changesets->findMany(array_values(array_filter(array_map(
-            static fn ($c): ?int => $c->changesetId,
-            $candidates,
-        ), static fn (?int $id): bool => $id !== null)));
-        foreach ($candidates as $candidate) {
-            if ($candidate->score <= 0.0) {
-                continue;
-            }
-            $key = $candidate->changesetId ?? -$candidate->id;
-            if (isset($seen[$key])) {
-                continue;
-            }
-            $seen[$key] = true;
-            $text = sprintf('%s %d (%s)', ucfirst($candidate->osmType), $candidate->osmId, $candidate->reasons[0] ?? $candidate->action);
-            if ($candidate->changesetId !== null) {
-                $changeset = $changesets[$candidate->changesetId] ?? null;
-                $text .= sprintf(', Changeset %d', $candidate->changesetId);
-                $user = $changeset?->user ?? $candidate->osmUser;
-                if ($user !== null && $user !== '') {
-                    $text .= ' von ' . self::oneLine($user);
-                }
-                if ($changeset !== null && $changeset->comment !== null && $changeset->comment !== '') {
-                    $text .= ': „' . self::shorten(self::oneLine($changeset->comment), 120) . '“';
-                }
-            }
-            $out[] = $text;
-            if (count($out) === 3) {
-                break;
-            }
-        }
-
-        return $out;
     }
 
     private function url(string $path): string
@@ -317,8 +262,4 @@ final class Notifier
         return trim((string) preg_replace('/[\r\n\t\x00]+/', ' ', $value));
     }
 
-    private static function shorten(string $value, int $max): string
-    {
-        return mb_strlen($value) > $max ? mb_substr($value, 0, $max - 1) . '…' : $value;
-    }
 }

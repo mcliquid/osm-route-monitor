@@ -32,7 +32,6 @@ final class BRouterProvider implements RoutingProvider
 
     public function __construct(
         private readonly PoliteHttp $http,
-        private readonly DataVersionProbe $probe,
         private readonly Clock $clock,
         private readonly NetPolicy $policy,
         private readonly string $baseUrl,
@@ -115,12 +114,12 @@ final class BRouterProvider implements RoutingProvider
 
     public function dataVersion(BoundingBox $bbox): ?DataVersion
     {
-        return $this->probe->dataVersion($bbox);
+        return null;
     }
 
     public function profileHash(string $profile): ?string
     {
-        return $this->probe->profileHash($profile);
+        return null;
     }
 
     /** Maps a non-200 answer to an error class (SPECIFICATION section 10.1). */

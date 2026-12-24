@@ -20,7 +20,7 @@ use App\Support\ValidationException;
 use Throwable;
 
 /**
- * Route management: upload, edit, trash, restore, purge and downloads (SPECIFICATION sections 4.1-4.3).
+ * Route management: upload, edit, permanent delete and downloads.
  */
 final class RouteService
 {
@@ -100,7 +100,7 @@ final class RouteService
     {
         $route = $this->require($id);
         if ($route->isDeleted()) {
-            throw new ValidationException('Die Route liegt im Papierkorb und kann nicht bearbeitet werden.');
+            throw new ValidationException('Die Route wurde gelöscht.');
         }
         [$name, $description] = $this->validateFields($name, $description, $intervalDays);
 
@@ -119,22 +119,24 @@ final class RouteService
     }
 
     /**
-     * Soft delete: trash flag, status paused, running runs cancelled.
+     * Permanent deletion with typed route name as confirmation. Running runs are cancelled first.
      *
      * @throws RouteNotFound
      * @throws ValidationException
      */
-    public function delete(int $id): void
+    public function delete(int $id, string $confirmName): void
     {
         $route = $this->require($id);
-        if ($route->isDeleted()) {
-            throw new ValidationException('Die Route liegt bereits im Papierkorb.');
+        if (trim($confirmName) !== $route->name) {
+            throw new ValidationException('Der eingegebene Name stimmt nicht mit dem Routennamen überein.');
         }
         $now = Time::iso($this->clock->now());
         $this->db->transaction(function () use ($id, $now): void {
             $this->routes->cancelActiveRuns($id, $now);
             $this->routes->markDeleted($id, $now);
+            $this->routes->purge($id);
         });
+        $this->storage->deleteRoute($id);
         $this->logger->info('route deleted', ['route_id' => $id]);
     }
 
@@ -148,7 +150,7 @@ final class RouteService
     {
         $route = $this->require($id);
         if ($route->isDeleted()) {
-            throw new ValidationException('Die Route liegt im Papierkorb und kann nicht pausiert werden.');
+            throw new ValidationException('Die Route wurde gelöscht.');
         }
         if ($route->status !== 'active') {
             throw new ValidationException('Nur aktive Routen können pausiert werden.');
@@ -172,7 +174,7 @@ final class RouteService
     {
         $route = $this->require($id);
         if ($route->isDeleted()) {
-            throw new ValidationException('Die Route liegt im Papierkorb und kann nicht fortgesetzt werden.');
+            throw new ValidationException('Die Route wurde gelöscht.');
         }
         if ($route->status !== 'paused') {
             throw new ValidationException('Nur pausierte Routen können fortgesetzt werden.');
@@ -189,46 +191,6 @@ final class RouteService
         $status = $this->references->latestCandidate($id) !== null ? 'awaiting_confirmation' : 'draft';
         $this->routes->setStatusAndNextCheck($id, $status, null, $nowIso);
         $this->logger->info('route resumed', ['route_id' => $id, 'status' => $status]);
-    }
-
-    /**
-     * Back from the trash. The route stays paused if it has a confirmed reference (resuming is a separate
-     * action); without one it returns to the draft state. (Deviation: section 4.3 does not define the status
-     * after restoring.)
-     *
-     * @throws RouteNotFound
-     * @throws ValidationException
-     */
-    public function restore(int $id): void
-    {
-        $route = $this->require($id);
-        if (!$route->isDeleted()) {
-            throw new ValidationException('Die Route liegt nicht im Papierkorb.');
-        }
-        $this->routes->markRestored($id, $route->currentReferenceId !== null ? 'paused' : 'draft', Time::iso($this->clock->now()));
-        $this->logger->info('route restored', ['route_id' => $id]);
-    }
-
-    /**
-     * Permanent deletion: only from the trash and only with the exact route name typed as confirmation.
-     *
-     * @throws RouteNotFound
-     * @throws ValidationException
-     */
-    public function purge(int $id, string $confirmName): void
-    {
-        $route = $this->require($id);
-        if (!$route->isDeleted()) {
-            throw new ValidationException('Nur Routen im Papierkorb können endgültig gelöscht werden.');
-        }
-        if (trim($confirmName) !== $route->name) {
-            throw new ValidationException('Der eingegebene Name stimmt nicht mit dem Routennamen überein.');
-        }
-        $this->db->transaction(function () use ($id): void {
-            $this->routes->purge($id);
-        });
-        $this->storage->deleteRoute($id);
-        $this->logger->info('route purged', ['route_id' => $id]);
     }
 
     /**

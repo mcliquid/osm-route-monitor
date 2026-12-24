@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 /**
  * @var list<array{route:\App\Repository\RouteRecord,last:?\App\Repository\RunRecord,open:array{major:int,minor:int}}> $rows
- * @var list<\App\Repository\RouteRecord> $trash
  * @var array<string,\App\Repository\ProviderState> $providers
  * @var array<string,array{used:int,limit:int}> $usage
  * @var ?string $lastCron
@@ -113,16 +112,3 @@ if ($lastCron !== null && $lastCron !== '') {
         </table>
     <?php endif; ?>
 </section>
-<?php if ($trash !== []): ?>
-    <section class="card section-gap">
-        <h2>Papierkorb</h2>
-        <ul class="plain-list">
-            <?php foreach ($trash as $route): ?>
-                <li>
-                    <a href="/routes/<?= e($route->id) ?>"><?= e($route->name) ?></a>
-                    <span class="muted">gelöscht am <?= e($fmt->dateTime($route->deletedAt)) ?></span>
-                </li>
-            <?php endforeach; ?>
-        </ul>
-    </section>
-<?php endif; ?>

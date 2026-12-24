@@ -21,8 +21,6 @@ final class ConfigTest extends TestCase
         self::assertSame(20, $config->int('cron.time_budget_s'));
         self::assertSame(5, $config->int('net.pause_s.brouter'));
         self::assertSame(0.05, $config->float('compare.shift_max_delta_ratio'));
-        self::assertTrue($config->bool('attribution.enabled'));
-        self::assertSame('https://brouter.de/brouter/segments4', $config->nullableString('brouter.segments_url'));
         self::assertSame('https://orm.example.test', $config->string('app.base_url'));
     }
 
@@ -38,7 +36,6 @@ final class ConfigTest extends TestCase
         $config = TestConfig::create(['net' => ['pause_s' => ['brouter' => 7]], 'cron' => ['time_budget_s' => 15]]);
 
         self::assertSame(7, $config->int('net.pause_s.brouter'));
-        self::assertSame(10, $config->int('net.pause_s.overpass'), 'untouched sibling keeps its default');
         self::assertSame(15, $config->int('cron.time_budget_s'));
     }
 
@@ -49,21 +46,13 @@ final class ConfigTest extends TestCase
         self::assertSame([12], $config->array('schedule.technical_retry_hours'));
     }
 
-    public function testNullableUrlKeysMayBeDisabled(): void
-    {
-        $config = TestConfig::create(['brouter' => ['segments_url' => null, 'profiles_url' => null]]);
-
-        self::assertNull($config->nullableString('brouter.segments_url'));
-        self::assertNull($config->nullableString('brouter.profiles_url'));
-    }
-
     public function testExampleConfigAloneIsRejectedWithAllRequiredKeys(): void
     {
         try {
             Config::fromArray([]);
             self::fail('Expected ConfigException');
         } catch (ConfigException $e) {
-            foreach (['app.base_url', 'app.contact_url', 'auth.password_hash', 'auth.ip_hash_secret', 'cron.token', 'feed.token', 'mail.to', 'mail.from'] as $key) {
+            foreach (['app.base_url', 'app.contact_url', 'auth.password_hash', 'auth.ip_hash_secret', 'cron.token', 'mail.to', 'mail.from'] as $key) {
                 self::assertStringContainsString("'{$key}'", $e->getMessage());
             }
         }
@@ -81,8 +70,6 @@ final class ConfigTest extends TestCase
             'required key missing (secret)' => [['auth' => ['ip_hash_secret' => '']], "'auth.ip_hash_secret'"],
             'cron token too short' => [['cron' => ['token' => 'abc123']], "'cron.token' muss aus mindestens 32 Hex-Zeichen"],
             'cron token not hex' => [['cron' => ['token' => str_repeat('z', 64)]], "'cron.token'"],
-            'feed token too short' => [['feed' => ['token' => 'abc']], "'feed.token'"],
-            'tokens identical' => [['feed' => ['token' => TestConfig::CRON_TOKEN]], 'müssen verschieden sein'],
             'interval below range' => [['schedule' => ['interval_days_default' => 1]], "'schedule.interval_days_default' muss zwischen 2 und 60"],
             'interval above range' => [['schedule' => ['interval_days_default' => 61]], "'schedule.interval_days_default'"],
             'password hash is plain text' => [['auth' => ['password_hash' => 'secret']], "'auth.password_hash'"],
@@ -92,7 +79,7 @@ final class ConfigTest extends TestCase
             'unknown provider' => [['routing' => ['provider' => 'osrm']], "'routing.provider'"],
             'unknown key (typo)' => [['cron' => ['tokn' => 'x']], "Unbekannter Konfigurationsschlüssel 'cron.tokn'"],
             'wrong type' => [['cron' => ['time_budget_s' => '20']], "'cron.time_budget_s' hat den falschen Typ"],
-            'negative number' => [['limits' => ['overpass_per_day' => -1]], "'limits.overpass_per_day'"],
+            'negative number' => [['limits' => ['brouter_per_day' => -1]], "'limits.brouter_per_day'"],
             'time budget out of range' => [['cron' => ['time_budget_s' => 120]], "'cron.time_budget_s'"],
             'lease not longer than budget' => [['cron' => ['lease_s' => 30, 'time_budget_s' => 30]], "'cron.lease_s' muss größer"],
             'ratio above 1' => [['findings' => ['change_delta_ratio' => 1.5]], "'findings.change_delta_ratio'"],

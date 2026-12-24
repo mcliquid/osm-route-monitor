@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace App\Job;
 
-use App\App\Config;
-use App\Attribution\AttributionService;
 use App\Compare\CompareConfig;
 use App\Compare\Deviation;
 use App\Compare\RouteComparator;
@@ -46,7 +44,6 @@ final class CheckFlow
 {
     public function __construct(
         private readonly Database $db,
-        private readonly Config $config,
         private readonly Clock $clock,
         private readonly RouteRepository $routes,
         private readonly ReferenceRepository $references,
@@ -57,7 +54,6 @@ final class CheckFlow
         private readonly RoutingProvider $provider,
         private readonly RoutingStep $routing,
         private readonly FindingService $findings,
-        private readonly AttributionService $attributions,
         private readonly RunCompletion $completion,
         private readonly CompareConfig $compare,
     ) {
@@ -70,7 +66,6 @@ final class CheckFlow
             'probing' => $this->probe($run, $budget),
             'routing' => $this->routeOrAdvance($run, $budget),
             'comparing' => $this->compare($run),
-            'attributing' => $this->attribute($run, $budget),
             default => StepResult::YIELD,
         };
     }
@@ -119,21 +114,6 @@ final class CheckFlow
             $dataVersion?->fingerprint,
             $profileHash,
         );
-
-        $lastCompleted = $this->lastFullCheck($route->id, $reference->id, $run->id);
-        if (SkipDecider::shouldSkip(
-            $run,
-            $reference,
-            $lastCompleted,
-            $dataVersion,
-            $profileHash,
-            $this->clock->now(),
-            $this->config->int('schedule.force_full_check_days'),
-        )) {
-            $this->completion->completeSkipped($run);
-
-            return StepResult::CONTINUE;
-        }
 
         if (!$this->runs->isActive($run->id)) {
             return StepResult::CONTINUE;
@@ -243,7 +223,6 @@ final class CheckFlow
             return StepResult::CONTINUE;
         }
 
-        $needsAttribution = false;
         $this->db->transaction(function () use (
             $run,
             $reference,
@@ -258,7 +237,6 @@ final class CheckFlow
             $coverage,
             &$stored,
             &$attribute,
-            &$needsAttribution,
         ): void {
             if (!$this->runs->isActive($run->id)) {
                 return;
@@ -288,17 +266,9 @@ final class CheckFlow
             $summary['deviation_count'] = count($deviations);
             $summary['attribute'] = $attribute;
             $this->runs->setSummary($run->id, $summary);
-
-            if ($attribute !== []) {
-                foreach ($attribute as $deviationId) {
-                    $this->attributions->createForDeviation($deviationId, $fresh, $reference);
-                }
-                $this->runs->setStatus($run->id, 'attributing');
-                $needsAttribution = true;
-            }
         });
 
-        if (!$needsAttribution && $this->runs->find($run->id)?->status === 'comparing') {
+        if ($this->runs->find($run->id)?->status === 'comparing') {
             $this->completion->completeCheck($run, $engineChanged, $partial, $coverageComplete);
         }
 
@@ -307,32 +277,7 @@ final class CheckFlow
 
     private function afterCompare(RunRecord $run): StepResult
     {
-        if ($run->status === 'attributing') {
-            return StepResult::CONTINUE;
-        }
-        // Idempotent re-entry after a completed compare that already finished the run.
         return StepResult::YIELD;
-    }
-
-    private function attribute(RunRecord $run, Budget $budget): StepResult
-    {
-        if ($this->shouldCancel($run)) {
-            return StepResult::CONTINUE;
-        }
-        $result = $this->attributions->step($run, $budget);
-        if ($result === null) {
-            $fresh = $this->runs->find($run->id) ?? $run;
-            $this->completion->completeCheck(
-                $fresh,
-                $fresh->flag('engine_changed'),
-                $fresh->flag('partial'),
-                $fresh->flag('coverage_complete'),
-            );
-
-            return StepResult::CONTINUE;
-        }
-
-        return $result;
     }
 
     private function shouldCancel(RunRecord $run): bool
@@ -353,18 +298,6 @@ final class CheckFlow
         }
 
         return false;
-    }
-
-    /** Last completed, non-partial check of the reference before this run. */
-    private function lastFullCheck(int $routeId, int $referenceId, int $beforeRunId): ?RunRecord
-    {
-        foreach ($this->runs->completedChecks($routeId, $referenceId, $beforeRunId) as $previous) {
-            if (!$previous->flag('partial')) {
-                return $previous;
-            }
-        }
-
-        return null;
     }
 
     /**

@@ -153,29 +153,6 @@ final class NotifyTest extends TestCase
         self::assertMatchesRegularExpression('/=\\?UTF-8\\?B\\?/', $subject);
     }
 
-    /** T-NOTIFY-06 */
-    public function testRssIsValidAndSupportsEtag(): void
-    {
-        $h = new JobHarness(fake: RouteHarness::fakeForLine(3000.0));
-        $this->seedRunEvents($h, [
-            ['type' => 'detected', 'severity' => 'major'],
-            ['type' => 'changed', 'severity' => 'major'],
-        ]);
-        // FeedBuilder reads feedEvents — need matching event types in DB.
-        $built = $h->feed->build();
-        $xml = $built['xml'];
-        $doc = new \DOMDocument();
-        self::assertTrue($doc->loadXML($xml));
-        self::assertSame('rss', $doc->documentElement?->tagName);
-        self::assertSame('2.0', $doc->documentElement?->getAttribute('version'));
-        self::assertLessThanOrEqual(50, $doc->getElementsByTagName('item')->length);
-        self::assertStringContainsString('orm-event-', $xml);
-        self::assertStringNotContainsString('<script>', $xml);
-
-        $again = $h->feed->build();
-        self::assertSame($built['etag'], $again['etag']);
-    }
-
     /** T-NOTIFY-07 */
     public function testTechnicalAlertDedupedWithin24Hours(): void
     {

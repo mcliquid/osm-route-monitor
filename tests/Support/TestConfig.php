@@ -10,8 +10,6 @@ final class TestConfig
 {
     public const PASSWORD = 'correct horse battery staple';
     public const CRON_TOKEN = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
-    public const FEED_TOKEN = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
-
     private static ?string $hash = null;
 
     /**
@@ -33,7 +31,6 @@ final class TestConfig
                 'ip_hash_secret' => 'unit-test-ip-secret',
             ],
             'cron' => ['token' => self::CRON_TOKEN],
-            'feed' => ['token' => self::FEED_TOKEN],
             'mail' => ['to' => 'admin@example.test', 'from' => 'orm@example.test'],
         ];
     }

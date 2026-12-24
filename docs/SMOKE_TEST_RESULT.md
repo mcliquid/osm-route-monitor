@@ -11,11 +11,13 @@ Stand: 2026-12-16
 
 ## Ausführung
 
+**Block 0 (verbindlich):** [HOSTING_CHECK_ALLINKL.md](HOSTING_CHECK_ALLINKL.md) — `hosting_check.php` auf ALL-INKL, danach löschen.
+
+Lokal nur orientierend (ersetzt G1 nicht):
+
 ```bash
 php tools/smoke_test.php
 ```
-
-Auf dem Hosting: temporäre Kopie nur mit Freigabe nach `public/` (siehe ARCHITECTURE §11), danach löschen.
 
 ## Protokoll (lokal)
 

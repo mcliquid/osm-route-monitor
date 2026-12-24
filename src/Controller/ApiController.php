@@ -6,7 +6,6 @@ namespace App\Controller;
 
 use App\Http\Request;
 use App\Http\Response;
-use App\Repository\AttributionRepository;
 use App\Repository\DeviationRepository;
 use App\Repository\FindingRepository;
 use App\Repository\ReferenceRepository;
@@ -23,7 +22,6 @@ final class ApiController
         private readonly WaypointSetRepository $waypointSets,
         private readonly FindingRepository $findings,
         private readonly DeviationRepository $deviations,
-        private readonly AttributionRepository $attributions,
     ) {
     }
 
@@ -88,27 +86,10 @@ final class ApiController
             return Response::json(['error' => 'Nicht gefunden.'], 404);
         }
         $deviation = $finding->latestDeviationId === null ? null : $this->deviations->find($finding->latestDeviationId);
-        $candidates = [];
-        if ($deviation !== null) {
-            $attribution = $this->attributions->forDeviation($deviation->id);
-            if ($attribution !== null) {
-                foreach ($this->attributions->candidates($attribution->id) as $c) {
-                    $candidates[] = [
-                        'osm_type' => $c->osmType,
-                        'osm_id' => $c->osmId,
-                        'action' => $c->action,
-                        'old_geometry' => $c->oldGeometry,
-                        'new_geometry' => $c->newGeometry,
-                        'score' => $c->score,
-                    ];
-                }
-            }
-        }
 
         return Response::json([
             'ref_part' => $deviation?->refPart,
             'cur_part' => $deviation?->curPart,
-            'candidates' => $candidates,
         ]);
     }
 
