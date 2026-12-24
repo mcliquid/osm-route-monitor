@@ -31,7 +31,9 @@ if ($lastCron !== null && $lastCron !== '') {
             <?php foreach ($providers as $name => $state): ?>
                 <li>
                     <strong><?= e($name) ?></strong>:
-                    <?php if ($state->circuitOpenUntil !== null): ?>
+                    <?php if ($state->manualBlock): ?>
+                        Manuell gesperrt (HTTP 403) – Freigabe in der Übersicht erforderlich
+                    <?php elseif ($state->circuitOpenUntil !== null): ?>
                         Circuit offen bis <?= e($fmt->dateTime(\App\Support\Time::iso($state->circuitOpenUntil))) ?>
                     <?php elseif ($state->backoffUntil !== null): ?>
                         Backoff bis <?= e($fmt->dateTime(\App\Support\Time::iso($state->backoffUntil))) ?>
@@ -49,6 +51,20 @@ if ($lastCron !== null && $lastCron !== '') {
                 <?php endif; ?>
             <?php endforeach; ?>
         </ul>
+        <?php
+        $brouter = $providers['brouter'] ?? null;
+        $circuitOpen = $brouter !== null && $brouter->circuitOpenUntil !== null;
+        ?>
+        <?php if ($circuitOpen): ?>
+            <form method="post" action="/provider/release" class="inline-form section-gap">
+                <input type="hidden" name="_csrf" value="<?= e($csrfToken) ?>">
+                <p class="alert alert-warning">
+                    BRouter ist gesperrt (Circuit offen bis <?= e($fmt->dateTime(\App\Support\Time::iso($brouter->circuitOpenUntil))) ?>).
+                    Automatische Anfragen bleiben aus, bis Sie nach Prüfung von User-Agent und Volumen freigeben.
+                </p>
+                <button type="submit" class="button">BRouter manuell freigeben</button>
+            </form>
+        <?php endif; ?>
         <p class="<?= e($cronStale ? 'alert alert-warning' : 'muted') ?>">
             Letzter Cron-Lauf: <?= e($fmt->dateTime($lastCron)) ?>
             <?php if ($cronStale): ?> (älter als 1 Stunde)<?php endif; ?>
@@ -83,7 +99,7 @@ if ($lastCron !== null && $lastCron !== '') {
                     <td><?= e($fmt->km($route->gpxLengthM)) ?></td>
                     <td><?= e($fmt->yesNo($route->isLoop)) ?></td>
                     <td>
-                        <?= e($fmt->dateTime($route->lastCheckAt)) ?>
+                        <?= e($fmt->dateTime($route->lastOkAt)) ?>
                         <?php if ($last !== null): ?>
                             <span class="muted">(<?= e($fmt->runStatus($last->status)) ?><?php if ($last->outcome !== null): ?>, <?= e($fmt->runOutcome($last->outcome)) ?><?php endif; ?>)</span>
                         <?php endif; ?>

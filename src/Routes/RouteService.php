@@ -35,7 +35,6 @@ final class RouteService
         private readonly RouteRepository $routes,
         private readonly ReferenceRepository $references,
         private readonly RunRepository $runs,
-        private readonly GpxStorage $storage,
         private readonly GpxValidator $validator,
         private readonly Clock $clock,
         private readonly Logger $logger,
@@ -62,11 +61,12 @@ final class RouteService
         $import = $this->validator->validate($content);
         $now = Time::iso($this->clock->now());
         $id = $this->db->transaction(function () use ($name, $description, $profile, $intervalDays, $content, $originalName, $import, $now): int {
-            $id = $this->routes->insert(new NewRoute(
+            return $this->routes->insert(new NewRoute(
                 $name,
                 $description,
                 $profile,
                 $intervalDays,
+                $content,
                 $import->sha256,
                 self::displayFileName($originalName),
                 Polyline::encode($import->simplified),
@@ -75,14 +75,6 @@ final class RouteService
                 $import->bbox->toJson(),
                 $now,
             ));
-            try {
-                $this->routes->updateGpxPath($id, $this->storage->store($id, $import->sha256, $content));
-            } catch (Throwable $e) {
-                $this->storage->deleteRoute($id); // the transaction rolls the row back
-                throw $e;
-            }
-
-            return $id;
         });
         $this->logger->info('route created', ['route_id' => $id, 'points' => $import->rawPointCount, 'length_m' => (int) $import->lengthM]);
 
@@ -107,8 +99,8 @@ final class RouteService
         $now = $this->clock->now();
         $next = $route->nextCheckAt;
         if ($intervalDays !== $route->checkIntervalDays && $route->status === 'active' && $route->nextCheckAt !== null) {
-            $base = $route->lastCheckAt !== null
-                ? Time::parse($route->lastCheckAt)
+            $base = $route->lastOkAt !== null
+                ? Time::parse($route->lastOkAt)
                 : Time::parse($route->nextCheckAt)->modify('-' . $route->checkIntervalDays . ' days');
             $candidate = $base->modify('+' . $intervalDays . ' days');
             $earliest = $now->modify('+1 hour');
@@ -136,7 +128,6 @@ final class RouteService
             $this->routes->markDeleted($id, $now);
             $this->routes->purge($id);
         });
-        $this->storage->deleteRoute($id);
         $this->logger->info('route deleted', ['route_id' => $id]);
     }
 
@@ -181,7 +172,7 @@ final class RouteService
         }
         $now = $this->clock->now();
         $nowIso = Time::iso($now);
-        if ($route->currentReferenceId !== null) {
+        if ($route->referenceId !== null) {
             $next = Time::iso($now->modify('+' . $route->checkIntervalDays . ' days'));
             $this->routes->setStatusAndNextCheck($id, 'active', $next, $nowIso);
             $this->logger->info('route resumed', ['route_id' => $id, 'status' => 'active']);
@@ -201,7 +192,7 @@ final class RouteService
     {
         switch ($kind) {
             case 'original':
-                return $this->storage->read($route->gpxPath);
+                return $this->routes->readGpxOriginal($route->id);
             case 'reference':
                 $encoded = $this->references->currentGeometry($route->id);
 

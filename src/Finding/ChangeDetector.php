@@ -4,13 +4,14 @@ declare(strict_types=1);
 
 namespace App\Finding;
 
+use App\Compare\Deviation;
 use App\Geo\Polyline;
 use App\Geo\Projection;
 use App\Geo\Resampler;
-use App\Repository\DeviationRecord;
+use App\Repository\FindingRecord;
 
 /**
- * "Wesentlich verändert" (SPECIFICATION section 7.2): compares a new deviation with the last notified (or first) one.
+ * "Significant change" vs the last reported observation stored on the finding (SCOPE_RESET section 6).
  */
 final class ChangeDetector
 {
@@ -20,9 +21,9 @@ final class ChangeDetector
     {
     }
 
-    public function isSignificant(DeviationRecord $new, DeviationRecord $base): bool
+    public function isSignificant(Deviation $new, FindingRecord $base): bool
     {
-        $deltaChange = abs($new->deltaLengthM - $base->deltaLengthM);
+        $deltaChange = abs($new->deltaLengthM() - $base->deltaLengthM);
         if ($deltaChange > max($this->config->changeDeltaM, $this->config->changeDeltaRatio * abs($base->deltaLengthM))) {
             return true;
         }
@@ -33,10 +34,9 @@ final class ChangeDetector
             return true;
         }
 
-        return $this->hausdorff($new->curPart, $base->curPart) > $this->config->changeGeometryM;
+        return $this->hausdorff($new->curPart, $base->curGeometry) > $this->config->changeGeometryM;
     }
 
-    /** Discrete symmetric Hausdorff distance in metres of two encoded polylines resampled to 20 m; 0 if one is empty. */
     public function hausdorff(string $encodedA, string $encodedB): float
     {
         if ($encodedA === '' || $encodedB === '') {

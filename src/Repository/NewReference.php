@@ -11,7 +11,7 @@ final class NewReference
 {
     public function __construct(
         public readonly int $routeId,
-        public readonly int $waypointSetId,
+        public readonly string $waypointsJson,
         public readonly string $geometry,
         public readonly float $lengthM,
         public readonly string $chunksJson,
@@ -21,8 +21,6 @@ final class NewReference
         public readonly string $engineVersion,
         public readonly string $profile,
         public readonly ?string $profileHash,
-        public readonly ?string $dataTimestamp,
-        public readonly ?string $dataFingerprint,
         public readonly ?int $createdRunId,
         public readonly string $createdAt,
     ) {

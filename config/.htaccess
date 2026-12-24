@@ -1,4 +1,4 @@
-# Fallback if the web root cannot be pointed to public/: deny all direct access.
+# Deny direct HTTP access to configuration (document root must be public/).
 <IfModule mod_authz_core.c>
     Require all denied
 </IfModule>

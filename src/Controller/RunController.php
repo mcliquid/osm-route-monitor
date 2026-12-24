@@ -8,7 +8,7 @@ use App\App\View;
 use App\Http\Request;
 use App\Http\Response;
 use App\Repository\ChunkRepository;
-use App\Repository\DeviationRepository;
+use App\Repository\FindingRepository;
 use App\Repository\RouteRepository;
 use App\Repository\RunRepository;
 
@@ -19,7 +19,7 @@ final class RunController
         private readonly RunRepository $runs,
         private readonly RouteRepository $routes,
         private readonly ChunkRepository $chunks,
-        private readonly DeviationRepository $deviations,
+        private readonly FindingRepository $findings,
     ) {
     }
 
@@ -31,6 +31,10 @@ final class RunController
             return Response::html($this->view->render('error', ['title' => 'Nicht gefunden', 'status' => 404, 'message' => 'Der Lauf wurde nicht gefunden.']), 404);
         }
         $route = $this->routes->find($run->routeId);
+        $findings = array_values(array_filter(
+            $this->findings->forRoute($run->routeId, [], 100),
+            static fn ($f) => $f->lastSeenRunId === $run->id,
+        ));
 
         return Response::html($this->view->render('runs/show', [
             'title' => 'Lauf #' . $run->id,
@@ -44,7 +48,7 @@ final class RunController
             'run' => $run,
             'route' => $route,
             'chunks' => $this->chunks->forRun($run->id),
-            'deviations' => $this->deviations->forRun($run->id),
+            'findings' => $findings,
         ]));
     }
 }

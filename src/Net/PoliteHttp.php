@@ -90,6 +90,7 @@ final class PoliteHttp
             $this->limiter->recordResult($usageKey, 0, true);
             $this->breaker->recordFailure($provider, 'network: ' . $e->getMessage());
             $this->log($provider, $method, $url, null, $startedAt, 0, $e->getMessage());
+            $this->state->touchFinished($provider, $this->clock->now());
 
             throw $e;
         }
@@ -98,6 +99,7 @@ final class PoliteHttp
         $isError = $status === 403 || $status === 429 || $status >= 500;
         $this->limiter->recordResult($usageKey, $response->bytes(), $isError);
         $this->log($provider, $method, $url, $status, $startedAt, $response->bytes(), null);
+        $this->state->touchFinished($provider, $this->clock->now());
 
         if ($status === 403) {
             $this->breaker->recordBlocked($provider, 'HTTP 403');
@@ -130,13 +132,16 @@ final class PoliteHttp
     {
         $pauseS = $this->policy->pauseS[$provider] ?? 0;
         $providerState = $this->state->get($provider);
-        $last = $providerState->lastRequestAt;
+        $last = $providerState->lastRequestFinishedAt ?? $providerState->lastRequestAt;
+        $lastSubsec = $providerState->lastRequestFinishedAt !== null
+            ? $providerState->lastRequestFinishedSubsec
+            : $providerState->lastRequestSubsec;
         if ($pauseS <= 0 || $last === null) {
             return;
         }
 
         $now = $this->clock->now();
-        $elapsed = Time::epochSeconds($now) - (Time::epochSeconds($last) + $providerState->lastRequestSubsec / 1_000_000);
+        $elapsed = Time::epochSeconds($now) - (Time::epochSeconds($last) + $lastSubsec / 1_000_000);
         $waitS = (float) $pauseS - $elapsed;
         if ($waitS <= 0.0) {
             return;

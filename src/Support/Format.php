@@ -22,14 +22,15 @@ final class Format
     ];
 
     private const RUN_STATUS = [
-        'queued' => 'Warteschlange',
+        'waiting' => 'Warteschlange',
+        'running' => 'läuft',
         'probing' => 'Datenstand',
         'routing' => 'Routing',
         'comparing' => 'Vergleich',
         'attributing' => 'Ursachen',
         'completed' => 'Abgeschlossen',
         'skipped_unchanged' => 'Übersprungen',
-        'failed_technical' => 'Technischer Fehler',
+        'failed' => 'Technischer Fehler',
         'cancelled' => 'Abgebrochen',
     ];
 
@@ -44,6 +45,8 @@ final class Format
         'clean' => 'ohne Abweichung',
         'deviations' => 'Abweichungen',
         'routing_failure' => 'Routing fehlgeschlagen',
+        'partial' => 'unvollständig (technisch)',
+        'technical' => 'technischer Fehler',
     ];
 
     private const FINDING_STATE = [

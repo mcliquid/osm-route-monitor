@@ -27,9 +27,11 @@ use App\Http\SecurityHeaders;
 use App\Http\Session;
 use App\Job\CheckFlow;
 use App\Job\JobRunner;
-use App\Job\Lease;
+use App\Ops\WorkerLock;
+use App\Job\RunLimits;
 use App\Job\RoutingStep;
 use App\Job\RunCompletion;
+use App\Job\RunGuards;
 use App\Job\Scheduler;
 use App\Job\SetupFlow;
 use App\Net\AlertSink;
@@ -50,19 +52,15 @@ use App\Planning\ChunkConfig;
 use App\Planning\PlannerConfig;
 use App\Repository\ApiUsageRepository;
 use App\Repository\ChunkRepository;
-use App\Repository\DeviationRepository;
 use App\Repository\FindingRepository;
-use App\Repository\LockRepository;
 use App\Repository\LoginAttemptRepository;
 use App\Repository\MaintenanceRepository;
-use App\Repository\ManualCheckRepository;
-use App\Repository\NotificationRepository;
+use App\Repository\MetaRepository;
 use App\Repository\ProviderStateRepository;
 use App\Repository\ReferenceRepository;
 use App\Repository\RouteRepository;
 use App\Repository\RunRepository;
 use App\Repository\WaypointSetRepository;
-use App\Routes\GpxStorage;
 use App\Routes\RouteService;
 use App\Routing\BRouterProvider;
 use App\Routing\FakeRoutingProvider;
@@ -183,14 +181,12 @@ final class Kernel
         ));
 
         self::registerRepositories($c);
-        $c->set(GpxStorage::class, static fn (): GpxStorage => new GpxStorage($dataDir));
         $c->set(GpxValidator::class, static fn (Container $c): GpxValidator => new GpxValidator(GpxLimits::fromConfig($c->get(Config::class))));
         $c->set(RouteService::class, static fn (Container $c): RouteService => new RouteService(
             $c->get(Database::class),
             $c->get(RouteRepository::class),
             $c->get(ReferenceRepository::class),
             $c->get(RunRepository::class),
-            $c->get(GpxStorage::class),
             $c->get(GpxValidator::class),
             $c->get(Clock::class),
             $c->get(Logger::class),
@@ -221,12 +217,12 @@ final class Kernel
         $c->set(RunRepository::class, static fn (Container $c): RunRepository => new RunRepository($c->get(Database::class)));
         $c->set(WaypointSetRepository::class, static fn (Container $c): WaypointSetRepository => new WaypointSetRepository($c->get(Database::class)));
         $c->set(ChunkRepository::class, static fn (Container $c): ChunkRepository => new ChunkRepository($c->get(Database::class)));
-        $c->set(DeviationRepository::class, static fn (Container $c): DeviationRepository => new DeviationRepository($c->get(Database::class)));
+        $c->set(MetaRepository::class, static fn (Container $c): MetaRepository => new MetaRepository($c->get(Database::class)));
         $c->set(FindingRepository::class, static fn (Container $c): FindingRepository => new FindingRepository($c->get(Database::class)));
-        $c->set(NotificationRepository::class, static fn (Container $c): NotificationRepository => new NotificationRepository($c->get(Database::class)));
-        $c->set(ManualCheckRepository::class, static fn (Container $c): ManualCheckRepository => new ManualCheckRepository($c->get(Database::class)));
-        $c->set(LockRepository::class, static fn (Container $c): LockRepository => new LockRepository($c->get(Database::class)));
-        $c->set(MaintenanceRepository::class, static fn (Container $c): MaintenanceRepository => new MaintenanceRepository($c->get(Database::class)));
+        $c->set(MaintenanceRepository::class, static fn (Container $c): MaintenanceRepository => new MaintenanceRepository(
+            $c->get(Database::class),
+            $c->get(MetaRepository::class),
+        ));
     }
 
     private static function registerNetworkServices(Container $c, Config $config, string $dataDir): void
@@ -240,7 +236,10 @@ final class Kernel
             static fn (): Notifier => $c->get(Notifier::class),
         ));
         $c->set(HttpClient::class, static fn (): HttpClient => new CurlHttpClient($config->string('app.env') === 'dev'));
-        $c->set(ProviderStateRepository::class, static fn (Container $c): ProviderStateRepository => new ProviderStateRepository($c->get(Database::class)));
+        $c->set(ProviderStateRepository::class, static fn (Container $c): ProviderStateRepository => new ProviderStateRepository(
+            $c->get(Database::class),
+            $c->get(MetaRepository::class),
+        ));
         $c->set(ApiUsageRepository::class, static fn (Container $c): ApiUsageRepository => new ApiUsageRepository($c->get(Database::class)));
         $c->set(UsageLimiter::class, static fn (Container $c): UsageLimiter => new UsageLimiter(
             $c->get(ApiUsageRepository::class),
@@ -292,9 +291,8 @@ final class Kernel
         $c->set(Notifier::class, static fn (Container $c): Notifier => new Notifier(
             $c->get(Config::class),
             $c->get(Clock::class),
-            $c->get(NotificationRepository::class),
+            $c->get(MetaRepository::class),
             $c->get(FindingRepository::class),
-            $c->get(DeviationRepository::class),
             $c->get(RouteRepository::class),
             $c->get(RunRepository::class),
             $c->get(Mailer::class),
@@ -319,7 +317,6 @@ final class Kernel
             $c->get(RouteRepository::class),
             $c->get(ReferenceRepository::class),
             $c->get(RunRepository::class),
-            $c->get(ManualCheckRepository::class),
             $c->get(ProviderStateRepository::class),
             $c->get(UsageLimiter::class),
             $c->get(Notifier::class),
@@ -328,10 +325,10 @@ final class Kernel
         $c->set(FindingService::class, static fn (Container $c): FindingService => new FindingService(
             $c->get(Database::class),
             $c->get(FindingRepository::class),
-            $c->get(DeviationRepository::class),
             $c->get(Scheduler::class),
             $c->get(Clock::class),
             $c->get(FindingConfig::class),
+            $c->get(Config::class),
         ));
         $c->set(RoutingStep::class, static fn (Container $c): RoutingStep => new RoutingStep(
             $c->get(ChunkRepository::class),
@@ -340,7 +337,22 @@ final class Kernel
             new Backoff($config->int('net.backoff_base_s'), $config->int('net.backoff_max_s'), $c->get(Random::class)),
             $c->get(Notifier::class),
             $c->get(Logger::class),
-            $config->int('net.max_attempts'),
+            min(RunLimits::MAX_CHUNK_ATTEMPTS, $config->int('net.max_attempts')),
+        ));
+        $c->set(RunCompletion::class, static fn (Container $c): RunCompletion => new RunCompletion(
+            $c->get(Database::class),
+            $c->get(Clock::class),
+            $c->get(RunRepository::class),
+            $c->get(RouteRepository::class),
+            $c->get(Scheduler::class),
+            $c->get(FindingService::class),
+            $c->get(Notifier::class),
+            $c->get(Logger::class),
+        ));
+        $c->set(RunGuards::class, static fn (Container $c): RunGuards => new RunGuards(
+            $c->get(Clock::class),
+            $c->get(RunRepository::class),
+            $c->get(RunCompletion::class),
         ));
         $c->set(SetupFlow::class, static fn (Container $c): SetupFlow => new SetupFlow(
             $c->get(Database::class),
@@ -357,14 +369,7 @@ final class Kernel
             $c->get(Logger::class),
             $c->get(PlannerConfig::class),
             $c->get(ChunkConfig::class),
-        ));
-        $c->set(RunCompletion::class, static fn (Container $c): RunCompletion => new RunCompletion(
-            $c->get(Database::class),
-            $c->get(Clock::class),
-            $c->get(RunRepository::class),
-            $c->get(Scheduler::class),
-            $c->get(Notifier::class),
-            $c->get(Logger::class),
+            $c->get(RunGuards::class),
         ));
         $c->set(CheckFlow::class, static fn (Container $c): CheckFlow => new CheckFlow(
             $c->get(Database::class),
@@ -374,22 +379,19 @@ final class Kernel
             $c->get(WaypointSetRepository::class),
             $c->get(RunRepository::class),
             $c->get(ChunkRepository::class),
-            $c->get(DeviationRepository::class),
             $c->get(RoutingProvider::class),
             $c->get(RoutingStep::class),
-            $c->get(FindingService::class),
             $c->get(RunCompletion::class),
+            $c->get(RunGuards::class),
+            $c->get(FindingRepository::class),
             $c->get(CompareConfig::class),
         ));
-        $c->set(Lease::class, static fn (Container $c): Lease => new Lease(
-            $c->get(LockRepository::class),
-            $c->get(Clock::class),
-            $c->get(Random::class),
-            $c->get(Config::class)->int('cron.lease_s'),
+        $c->set(WorkerLock::class, static fn (Container $c): WorkerLock => new WorkerLock(
+            rtrim($c->get(Config::class)->string('paths.data_dir'), '/\\') . '/worker.lock',
         ));
         $c->set(JobRunner::class, static fn (Container $c): JobRunner => new JobRunner(
             $c->get(Clock::class),
-            $c->get(Lease::class),
+            $c->get(WorkerLock::class),
             $c->get(PoliteHttp::class),
             $c->get(Scheduler::class),
             $c->get(SetupFlow::class),
@@ -398,6 +400,7 @@ final class Kernel
             $c->get(Maintenance::class),
             $c->get(Notifier::class),
             $c->get(Logger::class),
+            $c->get(RunGuards::class),
         ));
     }
 
@@ -413,6 +416,8 @@ final class Kernel
             $c->get(Maintenance::class),
             $c->get(Notifier::class),
             $c->get(Config::class),
+            $c->get(Csrf::class),
+            $c->get(Flash::class),
         ));
         $c->set(RouteController::class, static fn (Container $c): RouteController => new RouteController(
             $c->get(View::class),
@@ -421,7 +426,6 @@ final class Kernel
             $c->get(RunRepository::class),
             $c->get(FindingRepository::class),
             $c->get(Scheduler::class),
-            $c->get(SetupFlow::class),
             $c->get(JobRunner::class),
             $c->get(Flash::class),
             $c->get(Config::class),
@@ -441,13 +445,12 @@ final class Kernel
             $c->get(RunRepository::class),
             $c->get(RouteRepository::class),
             $c->get(ChunkRepository::class),
-            $c->get(DeviationRepository::class),
+            $c->get(FindingRepository::class),
         ));
         $c->set(FindingController::class, static fn (Container $c): FindingController => new FindingController(
             $c->get(View::class),
             $c->get(FindingRepository::class),
             $c->get(FindingService::class),
-            $c->get(DeviationRepository::class),
             $c->get(RouteRepository::class),
             $c->get(Flash::class),
         ));
@@ -455,9 +458,7 @@ final class Kernel
             $c->get(RouteRepository::class),
             $c->get(ReferenceRepository::class),
             $c->get(RunRepository::class),
-            $c->get(WaypointSetRepository::class),
             $c->get(FindingRepository::class),
-            $c->get(DeviationRepository::class),
         ));
         $c->set(AuthController::class, static fn (Container $c): AuthController => new AuthController(
             $c->get(View::class),
@@ -468,6 +469,7 @@ final class Kernel
     public static function registerRoutes(Router $router): void
     {
         $router->get('/', [HomeController::class, 'index']);
+        $router->post('/provider/release', [HomeController::class, 'releaseProvider']);
         $router->get('/login', [AuthController::class, 'showLogin'], public: true);
         $router->post('/login', [AuthController::class, 'login'], public: true);
         $router->post('/logout', [AuthController::class, 'logout']);
@@ -480,7 +482,6 @@ final class Kernel
         $router->post('/routes/{id}/pause', [RouteController::class, 'pause']);
         $router->post('/routes/{id}/resume', [RouteController::class, 'resume']);
         $router->post('/routes/{id}/check', [RouteController::class, 'check']);
-        $router->post('/routes/{id}/rebase', [RouteController::class, 'rebase']);
         $router->get('/download/routes/{id}/{kind}.gpx', [RouteController::class, 'download']);
 
         $router->get('/routes/{id}/setup', [SetupController::class, 'show']);

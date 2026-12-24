@@ -34,7 +34,7 @@ final class ComparePartialTest extends TestCase
 
         // Next run: clear detour but fail a later chunk (partial) — finding must stay.
         $fake->reset();
-        $fake->addFailure(18000.0, 25000.0, ErrorClass::NETWORK, 'timeout', null);
+        $fake->addFailure(18000.0, 25000.0, ErrorClass::NETWORK, 'timeout');
         $fake->setDataVersion(new DataVersion('fp-2', Time::parse('2027-01-11T00:00:00Z')));
         $fake->setProfileHash('profile-hash-v1');
         $h->clock->advance('+31 minutes');
@@ -42,12 +42,12 @@ final class ComparePartialTest extends TestCase
         $h->drain(budgetS: 400, maxSlices: 400);
 
         $run = $h->db->fetchOne(
-            "SELECT id, status, summary FROM check_runs WHERE route_id = ? AND trigger = 'manual' ORDER BY id DESC LIMIT 1",
+            "SELECT id, status, summary FROM runs WHERE route_id = ? AND trigger = 'manual' ORDER BY id DESC LIMIT 1",
             [$routeId],
         );
         self::assertNotNull($run);
         $chunks = $h->chunks->statusCounts((int) $run['id']);
-        self::assertGreaterThan(0, $chunks['failed_transient'] ?? 0, 'at least one chunk must stay failed_transient');
+        self::assertGreaterThan(0, $chunks['failed'] ?? 0, 'at least one chunk must stay failed');
 
         $after = $h->findingsRepo->find((int) $finding['id']);
         self::assertNotNull($after);

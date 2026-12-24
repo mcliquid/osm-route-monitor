@@ -13,7 +13,6 @@ use App\Http\Response;
 use App\Http\UploadedFile;
 use App\Job\JobRunner;
 use App\Job\Scheduler;
-use App\Job\SetupFlow;
 use App\Repository\FindingRepository;
 use App\Repository\RouteRecord;
 use App\Repository\RouteRepository;
@@ -37,7 +36,6 @@ final class RouteController
         private readonly RunRepository $runs,
         private readonly FindingRepository $findings,
         private readonly Scheduler $scheduler,
-        private readonly SetupFlow $setup,
         private readonly JobRunner $jobs,
         private readonly Flash $flash,
         private readonly Config $config,
@@ -111,7 +109,7 @@ final class RouteController
             'profiles' => Profiles::choices($this->config->string('routing.profile_default')),
             'intervalMin' => RouteService::INTERVAL_MIN_DAYS,
             'intervalMax' => RouteService::INTERVAL_MAX_DAYS,
-            'hasReference' => $route->currentReferenceId !== null,
+            'hasReference' => $route->referenceId !== null,
             'runs' => $this->runs->forRoute($route->id),
             'requestCounts' => $this->runs->requestCounts($route->id),
             'openMajor' => $open['major'],
@@ -154,27 +152,6 @@ final class RouteController
         }
 
         return Response::redirect('/routes/' . $id);
-    }
-
-    /** @param array<string,string> $params */
-    public function rebase(Request $request, array $params = []): Response
-    {
-        $id = (int) ($params['id'] ?? 0);
-        try {
-            $this->setup->start($id, 'rebase');
-            $this->jobs->runLocked(15);
-            $this->flash->add('info', 'Neue Referenz wird berechnet.');
-        } catch (ValidationException $e) {
-            $this->flash->add('error', $e->getMessage());
-
-            return Response::redirect('/routes/' . $id);
-        } catch (RunAlreadyActive) {
-            $this->flash->add('error', 'Es läuft bereits ein Setup oder eine Prüfung für diese Route.');
-
-            return Response::redirect('/routes/' . $id);
-        }
-
-        return Response::redirect('/routes/' . $id . '/setup');
     }
 
     /** @param array<string,string> $params */

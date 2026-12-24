@@ -21,7 +21,7 @@ final class ReferenceRepository
     public function currentGeometry(int $routeId): ?string
     {
         $value = $this->db->fetchValue(
-            "SELECT r.geometry FROM routes ro JOIN reference_routes r ON r.id = ro.current_reference_id
+            "SELECT r.geometry FROM routes ro JOIN reference_routes r ON r.id = ro.reference_id
              WHERE ro.id = ? AND r.status = 'confirmed'",
             [$routeId],
         );
@@ -40,7 +40,7 @@ final class ReferenceRepository
     public function current(int $routeId): ?ReferenceRecord
     {
         $row = $this->db->fetchOne(
-            "SELECT r.* FROM routes ro JOIN reference_routes r ON r.id = ro.current_reference_id
+            "SELECT r.* FROM routes ro JOIN reference_routes r ON r.id = ro.reference_id
              WHERE ro.id = ? AND r.status = 'confirmed'",
             [$routeId],
         );
@@ -62,13 +62,13 @@ final class ReferenceRepository
     {
         $this->db->execute(
             "INSERT INTO reference_routes
-                (route_id, waypoint_set_id, status, geometry, length_m, chunks, way_segments, waypoint_snaps, gpx_divergence,
-                 engine_version, profile, profile_hash, data_timestamp, data_fingerprint, created_run_id, created_at)
-             VALUES (?, ?, 'candidate', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (route_id, waypoints, status, geometry, length_m, chunks, way_segments, waypoint_snaps, gpx_divergence,
+                 engine_version, profile, profile_hash, created_run_id, created_at)
+             VALUES (?, ?, 'candidate', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
-                $r->routeId, $r->waypointSetId, $r->geometry, $r->lengthM, $r->chunksJson, $r->waySegmentsJson,
+                $r->routeId, $r->waypointsJson, $r->geometry, $r->lengthM, $r->chunksJson, $r->waySegmentsJson,
                 $r->snapsJson, $r->gpxDivergenceJson, $r->engineVersion, $r->profile, $r->profileHash,
-                $r->dataTimestamp, $r->dataFingerprint, $r->createdRunId, $r->createdAt,
+                $r->createdRunId, $r->createdAt,
             ],
         );
 

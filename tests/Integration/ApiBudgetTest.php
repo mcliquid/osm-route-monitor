@@ -32,7 +32,7 @@ final class ApiBudgetTest extends TestCase
 
         $h = new JobHarness(
             configExtra: [
-                'cron' => ['scheduled_window' => '00:00-23:59', 'time_budget_s' => 55, 'lease_s' => 90],
+                'cron' => ['scheduled_window' => '00:00-23:59', 'time_budget_s' => 55],
                 'limits' => ['brouter_per_day' => 150],
                 'backup' => ['hour_local' => 23],
                 'planner' => ['max_refine_iterations' => 0],
@@ -66,7 +66,7 @@ final class ApiBudgetTest extends TestCase
             }
 
             foreach ($ids as $id) {
-                $h->routes->setSchedule($id, null, Time::iso($h->clock->now()->modify('-1 minute')), null);
+                $h->routes->setSchedule($id, null, Time::iso($h->clock->now()->modify('-1 minute')));
             }
 
             $dayStartRequests = count($fake->requests());

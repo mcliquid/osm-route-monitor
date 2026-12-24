@@ -232,9 +232,18 @@ Heute rund 17 300 Zeilen PHP in `src/`, dazu 930 Zeilen Templates, 540 JavaScrip
 | **A Ausbau** | Funktionen aus §3 entfernen, Konfiguration kürzen, AGENTS, README und Spezifikation an diesen Stand anpassen, alte Planungsdokumente als historisch kennzeichnen | übrige Tests grün, keine verwaisten Teile | 400 / Anpassungen |
 | **B Ablauf** | neues Schema, `flock`, Worker, Setup, BRouter-Regeln, Veröffentlichen, Mail | Ablauf mit Testprovider vollständig, Abbruchtests grün | 1 800 / 900 |
 | **C Vergleich** | Verfahren je Abschnitt, Nahtstellen, Straßenklasse, Zuordnung der Meldungen | Geometrietests grün | 800 / 700 |
-| **D Oberfläche und Abnahme** | Karte, Editor, Links, Cron-Anzeige, Sicherung, Probebetrieb | Abnahme in §10 | 600 / 400 |
+| **D Oberfläche und Abnahme** | Karte, Editor, Links, Cron-Anzeige, Sicherung, **installationsfertiges ZIP für ALL-INKL** (siehe unten), Probebetrieb | Abnahme in §10 | 600 / 400 |
 
-Reihenfolge: **0 und A parallel** → B → C → D, je ein PR und ein Review. Block 0 unabhängig von der App. **Besteht `flock` dort nicht, wird vor Block B neu entschieden.**
+**Block D – installationsfertiges ZIP für ALL-INKL (verbindlich)**
+
+- Ein **einfaches ZIP-Paket** genügt: keine Installer-Oberfläche, kein Deployment-Dienst, keine zusätzliche Infrastruktur.
+- Enthält **alle für den Betrieb benötigten Dateien**, einschließlich der **Composer-Abhängigkeiten** (Laufzeit-`vendor/`, vor dem Packen ohne Dev-Abhängigkeiten erzeugt).
+- **Nicht enthalten:** Entwicklungsabhängigkeiten, PHPUnit/PHPStan, Tests, Audit- und Experiment-Skripte, lokale Datenbanken oder andere `data/`-Inhalte aus der Entwicklung.
+- Die **SQLite-Datenbank wird bei der Einrichtung automatisch** durch die Anwendung (Migrationen beim ersten Lauf) **initialisiert**; im Paket liegt nur die vorbereitete leere `data/`-Struktur mit Schutz vor Webzugriff.
+- **Kurze Installationsanleitung** (z. B. `INSTALL.md` oder Abschnitt in der README): FTP-Upload ins Webroot oder Subdomain, `config/config.php` aus dem Beispiel anlegen, KAS-Cronjob mit Token-URL — **ohne SSH und ohne Composer** auf dem Hosting.
+- ZIP-Erstellung erfolgt **lokal oder in CI** aus dem Repository; auf ALL-INKL ist nur Entpacken und Konfigurieren nötig.
+
+Reihenfolge: **0 und A parallel** → B → C → D, je ein PR und ein Review. Block 0 unabhängig von der App. **G1 (Hosting-Prüfung) ist für Block B bestanden** (ALL-INKL, 2026-12); `flock`, SQLite und Schreibrechte außerhalb des Webroots sind verifiziert. Cron-Laufzeit, `flock` nach Prozessabbruch und Mailzustellung werden bis zur praktischen Inbetriebnahme nachgezogen.
 
 **Block 0 beantwortet:**
 1. Läuft PHP 8.2 oder neuer mit `pdo_sqlite`, `curl`, `mbstring`, `xmlreader`, und stehen 128 MB bereit?
@@ -283,7 +292,7 @@ Vorhandene Tests zu GPX, Geo, Planung, BRouter-Parser, Anmeldung, CSRF und Minde
 ### 11.3 Externe Blocker
 | Tor | Inhalt | Blockiert |
 |---|---|---|
-| G1 | Hosting-Prüfung einschließlich KAS-Cron (enthält das frühere G3) | Block B in dieser Form, Betrieb |
+| G1 | Hosting-Prüfung einschließlich KAS-Cron (enthält das frühere G3) | Dauerbetrieb (bestanden für Block B); KAS-Cron-Laufzeit offen bis Inbetriebnahme |
 | G5 | echte Mallorca-312-GPX mit Sichtprüfung | Abnahme |
 
 G2 (gesonderte BRouter-Zustimmung) und G4 (Overpass/OSM) **entfallen**. BRouter: Fair-Use der veröffentlichten Vorgaben. **Offene Punkte für die Umsetzung, nicht vorab zu erforschen:** genaue Form der OSMCha-Links; ob die Abschnittsplanung ohne Position der Punkte auf dem GPX auskommt (Grundlage für AUDIT-030); Häufigkeit des Straßenklassen-Hinweises bei echten Routen.
@@ -297,4 +306,4 @@ Schätzung aus dem heutigen Codeumfang und dem Prototyp, kein Messwert. Gelösch
 | Neu oder geändert, Tests | 13 000 Zeilen | rund 2 000 | rund 85 % |
 | Umfang von `src/` danach | weiter wachsend, heute 17 300 Zeilen | rund 9 800 | |
 
-**Reihenfolge:** Block 0 (Hosting) und **Block A** parallel; **Block B** erst nach bestandenem Block 0.
+**Reihenfolge:** Block 0 (Hosting) und **Block A** parallel; **Block B** nach bestandenem Block 0 (erledigt).

@@ -12,7 +12,7 @@ use RuntimeException;
  */
 final class CircuitOpen extends RuntimeException
 {
-    /** @param 'circuit'|'backoff' $reason */
+    /** @param 'circuit'|'backoff'|'blocked_403' $reason */
     public function __construct(
         public readonly string $provider,
         public readonly DateTimeImmutable $until,

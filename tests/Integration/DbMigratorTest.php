@@ -15,10 +15,15 @@ use RuntimeException;
 final class DbMigratorTest extends TestCase
 {
     private const EXPECTED_TABLES = [
-        'schema_migrations', 'routes', 'waypoint_sets', 'reference_routes', 'check_runs', 'check_chunks',
-        'deviations', 'findings', 'finding_events', 'attributions', 'candidate_objects', 'changesets',
-        'http_cache', 'api_usage', 'provider_state', 'manual_checks', 'locks', 'notifications',
-        'login_attempts', 'maintenance',
+        'schema_migrations',
+        'meta',
+        'routes',
+        'reference_routes',
+        'runs',
+        'run_chunks',
+        'findings',
+        'api_usage',
+        'login_attempts',
     ];
 
     private string $migrations;
@@ -28,16 +33,12 @@ final class DbMigratorTest extends TestCase
         $this->migrations = dirname(__DIR__, 2) . '/migrations';
     }
 
-    /**
-     * T-DB-01: empty database -> all tables, every migration recorded in schema_migrations
-     * (001 = initial schema, 002 = purge trigger fix, 003 = job columns); a second run is idempotent.
-     */
     public function testMigratesEmptyDatabaseAndIsIdempotent(): void
     {
         $db = Database::memory();
         $migrator = new Migrator($db, $this->migrations, new FrozenClock('2027-01-15T12:00:00Z'));
 
-        self::assertSame([1, 2, 3, 4], $migrator->migrate());
+        self::assertSame([1], $migrator->migrate());
 
         $tables = array_column(
             $db->fetchAll("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"),
@@ -48,11 +49,11 @@ final class DbMigratorTest extends TestCase
         }
 
         $rows = $db->fetchAll('SELECT version, applied_at FROM schema_migrations ORDER BY version');
-        self::assertSame([1, 2, 3, 4], array_column($rows, 'version'));
+        self::assertSame([1], array_column($rows, 'version'));
         self::assertSame('2027-01-15T12:00:00Z', $rows[0]['applied_at']);
 
         self::assertSame([], $migrator->migrate());
-        self::assertSame(4, $db->fetchValue('SELECT COUNT(*) FROM schema_migrations'));
+        self::assertSame(1, $db->fetchValue('SELECT COUNT(*) FROM schema_migrations'));
     }
 
     public function testEveryMigrationFileIsRecordedAndTriggersExist(): void
@@ -71,7 +72,8 @@ final class DbMigratorTest extends TestCase
             'trg_reference_immutable',
             'trg_reference_immutable_meta',
             'trg_reference_no_delete',
-            'trg_route_no_purge',
+            'trg_reference_no_direct_confirm',
+            'trg_route_soft_delete_required',
         ], $triggers);
     }
 
@@ -86,25 +88,24 @@ final class DbMigratorTest extends TestCase
             self::assertSame('delete', $db->fetchValue('PRAGMA journal_mode'));
             self::assertSame(5000, $db->fetchValue('PRAGMA busy_timeout'));
         } finally {
-            $db = null; // release the file handle first (Windows cannot delete open files)
+            $db = null;
             $tmp->remove();
         }
     }
 
-    /** T-DB-04: second active run for the same route violates the unique index. */
     public function testOnlyOneActiveRunPerRoute(): void
     {
         $db = $this->migratedDb();
         $routeId = DbFixtures::insertRoute($db);
-        $setId = DbFixtures::insertWaypointSet($db, $routeId);
+        $waypoints = '[]';
 
-        DbFixtures::insertRun($db, $routeId, $setId, 'queued');
-        DbFixtures::insertRun($db, $routeId, $setId, 'completed');
-        DbFixtures::insertRun($db, $routeId, $setId, 'completed');
+        DbFixtures::insertRun($db, $routeId, $waypoints, 'check', 'manual', 'waiting');
+        DbFixtures::insertRun($db, $routeId, $waypoints, 'check', 'manual', 'completed');
+        DbFixtures::insertRun($db, $routeId, $waypoints, 'check', 'manual', 'completed');
 
         $this->expectException(PDOException::class);
         $this->expectExceptionMessageMatches('/UNIQUE constraint failed/');
-        DbFixtures::insertRun($db, $routeId, $setId, 'routing');
+        DbFixtures::insertRun($db, $routeId, $waypoints, 'check', 'manual', 'waiting');
     }
 
     public function testFailingMigrationIsRolledBackAndNotRecorded(): void
@@ -166,10 +167,10 @@ final class DbMigratorTest extends TestCase
         $db = $this->migratedDb();
 
         $db->transaction(function () use ($db): void {
-            $db->execute("INSERT INTO maintenance (task, last_run_at) VALUES ('outer', 'x')");
+            $db->execute("INSERT INTO meta (key, value) VALUES ('outer', 'x')");
             try {
                 $db->transaction(function () use ($db): void {
-                    $db->execute("INSERT INTO maintenance (task, last_run_at) VALUES ('inner', 'x')");
+                    $db->execute("INSERT INTO meta (key, value) VALUES ('inner', 'x')");
                     throw new RuntimeException('inner failure');
                 });
             } catch (RuntimeException) {
@@ -177,7 +178,9 @@ final class DbMigratorTest extends TestCase
             }
         });
 
-        self::assertSame(['outer'], array_column($db->fetchAll('SELECT task FROM maintenance'), 'task'));
+        $keys = array_column($db->fetchAll('SELECT key FROM meta'), 'key');
+        self::assertContains('outer', $keys);
+        self::assertNotContains('inner', $keys);
     }
 
     private function migratedDb(): Database

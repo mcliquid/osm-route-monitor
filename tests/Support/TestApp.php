@@ -21,6 +21,7 @@ use App\Support\FrozenClock;
 use App\Support\Logger;
 use App\Support\Random;
 use App\Support\SeededRandom;
+use App\Repository\RouteRepository;
 use App\Support\Sleeper;
 
 /**
@@ -79,6 +80,11 @@ final class TestApp
     public function __destruct()
     {
         $this->tmp->remove();
+    }
+
+    public function routes(): RouteRepository
+    {
+        return $this->container->get(RouteRepository::class);
     }
 
     public function config(): Config

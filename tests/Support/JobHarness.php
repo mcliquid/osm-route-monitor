@@ -15,7 +15,7 @@ use App\Gpx\GpxLimits;
 use App\Gpx\GpxValidator;
 use App\Job\CheckFlow;
 use App\Job\JobRunner;
-use App\Job\Lease;
+use App\Ops\WorkerLock;
 use App\Job\RoutingStep;
 use App\Job\RunCompletion;
 use App\Job\Scheduler;
@@ -31,18 +31,14 @@ use App\Planning\ChunkConfig;
 use App\Planning\PlannerConfig;
 use App\Repository\ApiUsageRepository;
 use App\Repository\ChunkRepository;
-use App\Repository\DeviationRepository;
 use App\Repository\FindingRepository;
-use App\Repository\LockRepository;
 use App\Repository\MaintenanceRepository;
-use App\Repository\ManualCheckRepository;
-use App\Repository\NotificationRepository;
+use App\Repository\MetaRepository;
 use App\Repository\ProviderStateRepository;
 use App\Repository\ReferenceRepository;
 use App\Repository\RouteRepository;
 use App\Repository\RunRepository;
 use App\Repository\WaypointSetRepository;
-use App\Routes\GpxStorage;
 use App\Routes\RouteService;
 use App\Routing\DataVersion;
 use App\Routing\FakeRoutingProvider;
@@ -75,11 +71,8 @@ final class JobHarness
     public readonly WaypointSetRepository $waypointSets;
     public readonly RunRepository $runs;
     public readonly ChunkRepository $chunks;
-    public readonly DeviationRepository $deviations;
     public readonly FindingRepository $findingsRepo;
-    public readonly NotificationRepository $notifications;
-    public readonly ManualCheckRepository $manualChecks;
-    public readonly LockRepository $locks;
+    public readonly MetaRepository $meta;
     public readonly MaintenanceRepository $maintenanceRepo;
     public readonly ProviderStateRepository $providerStates;
     public readonly ApiUsageRepository $usage;
@@ -92,11 +85,13 @@ final class JobHarness
     public readonly CheckFlow $checks;
     public readonly Notifier $notifier;
     public readonly Maintenance $maintenance;
-    public readonly Lease $lease;
+    public readonly WorkerLock $workerLock;
     public readonly JobRunner $runner;
-    public readonly GpxStorage $gpx;
 
-    /** @param array<string,mixed> $configExtra */
+    /**
+     * @param array<string,mixed> $configExtra
+     * @param int|null           $netMaxAttemptsForRouting simulates config before validation (Kernel caps with min(2, …))
+     */
     public function __construct(
         array $configExtra = [],
         ?FakeRoutingProvider $fake = null,
@@ -104,6 +99,7 @@ final class JobHarness
         ?string $sqlitePath = null,
         float $requestDurationS = 4.0,
         float $pauseS = 5.0,
+        ?int $netMaxAttemptsForRouting = null,
     ) {
         $root = dirname(__DIR__, 2);
         $this->tmp = new TempDir();
@@ -133,13 +129,10 @@ final class JobHarness
         $this->waypointSets = new WaypointSetRepository($this->db);
         $this->runs = new RunRepository($this->db);
         $this->chunks = new ChunkRepository($this->db);
-        $this->deviations = new DeviationRepository($this->db);
         $this->findingsRepo = new FindingRepository($this->db);
-        $this->notifications = new NotificationRepository($this->db);
-        $this->manualChecks = new ManualCheckRepository($this->db);
-        $this->locks = new LockRepository($this->db);
-        $this->maintenanceRepo = new MaintenanceRepository($this->db);
-        $this->providerStates = new ProviderStateRepository($this->db);
+        $this->meta = new MetaRepository($this->db);
+        $this->maintenanceRepo = new MaintenanceRepository($this->db, $this->meta);
+        $this->providerStates = new ProviderStateRepository($this->db, $this->meta);
         $this->usage = new ApiUsageRepository($this->db);
 
         $limiter = new UsageLimiter($this->usage, $this->clock, $policy->dailyLimits);
@@ -179,13 +172,11 @@ final class JobHarness
             $this->provider = $this->fake;
         }
 
-        $this->gpx = new GpxStorage($this->tmp->path);
         $this->routeService = new RouteService(
             $this->db,
             $this->routes,
             $this->references,
             $this->runs,
-            $this->gpx,
             new GpxValidator(GpxLimits::fromConfig($this->config)),
             $this->clock,
             $logger,
@@ -195,9 +186,8 @@ final class JobHarness
         $this->notifier = new Notifier(
             $this->config,
             $this->clock,
-            $this->notifications,
+            $this->meta,
             $this->findingsRepo,
-            $this->deviations,
             $this->routes,
             $this->runs,
             $this->mailer,
@@ -212,7 +202,6 @@ final class JobHarness
             $this->routes,
             $this->references,
             $this->runs,
-            $this->manualChecks,
             $this->providerStates,
             $limiter,
             $this->notifier,
@@ -222,10 +211,10 @@ final class JobHarness
         $this->findings = new FindingService(
             $this->db,
             $this->findingsRepo,
-            $this->deviations,
             $this->scheduler,
             $this->clock,
             FindingConfig::fromConfig($this->config),
+            $this->config,
         );
 
         $routingStep = new RoutingStep(
@@ -235,12 +224,18 @@ final class JobHarness
             new Backoff($policy->backoffBaseS, $policy->backoffMaxS, $this->random),
             $this->notifier,
             $logger,
-            $this->config->int('net.max_attempts'),
+            min(
+                \App\Job\RunLimits::MAX_CHUNK_ATTEMPTS,
+                $netMaxAttemptsForRouting ?? $this->config->int('net.max_attempts'),
+            ),
         );
 
         $planner = PlannerConfig::fromConfig($this->config);
         $chunkConfig = ChunkConfig::fromConfig($this->config);
         $compare = CompareConfig::fromConfig($this->config);
+
+        $completion = new RunCompletion($this->db, $this->clock, $this->runs, $this->routes, $this->scheduler, $this->findings, $this->notifier, $logger);
+        $guards = new \App\Job\RunGuards($this->clock, $this->runs, $completion);
 
         $this->setup = new SetupFlow(
             $this->db,
@@ -257,9 +252,8 @@ final class JobHarness
             $logger,
             $planner,
             $chunkConfig,
+            $guards,
         );
-
-        $completion = new RunCompletion($this->db, $this->clock, $this->runs, $this->scheduler, $this->notifier, $logger);
 
         $this->checks = new CheckFlow(
             $this->db,
@@ -269,11 +263,11 @@ final class JobHarness
             $this->waypointSets,
             $this->runs,
             $this->chunks,
-            $this->deviations,
             $this->provider,
             $routingStep,
-            $this->findings,
             $completion,
+            $guards,
+            $this->findingsRepo,
             $compare,
         );
 
@@ -287,16 +281,11 @@ final class JobHarness
             $this->tmp->path,
         );
 
-        $this->lease = new Lease(
-            $this->locks,
-            $this->clock,
-            $this->random,
-            $this->config->int('cron.lease_s'),
-        );
+        $this->workerLock = new WorkerLock($this->tmp->path . '/worker.lock');
 
         $this->runner = new JobRunner(
             $this->clock,
-            $this->lease,
+            $this->workerLock,
             $this->http,
             $this->scheduler,
             $this->setup,
@@ -305,6 +294,7 @@ final class JobHarness
             $this->maintenance,
             $this->notifier,
             $logger,
+            $guards,
         );
     }
 
@@ -351,7 +341,7 @@ final class JobHarness
     private function earliestPendingRetry(): ?string
     {
         $chunk = $this->db->fetchValue(
-            "SELECT MIN(next_attempt_at) FROM check_chunks WHERE status = 'pending' AND next_attempt_at IS NOT NULL",
+            "SELECT MIN(next_attempt_at) FROM run_chunks WHERE status = 'open' AND next_attempt_at IS NOT NULL",
         );
 
         return is_string($chunk) ? $chunk : null;

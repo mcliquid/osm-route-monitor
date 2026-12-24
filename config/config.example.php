@@ -41,8 +41,7 @@ return [
     'cron' => [
         // REQUIRED. 64 hex characters: php -r "echo bin2hex(random_bytes(32));"
         'token' => '',
-        'time_budget_s' => 20,
-        'lease_s' => 90,
+        'time_budget_s' => 25,
         // Local time window in which scheduled runs are started.
         'scheduled_window' => '01:00-08:00',
     ],
@@ -138,7 +137,7 @@ return [
         'pause_s' => [
             'brouter' => 5,
         ],
-        'max_attempts' => 3,
+        'max_attempts' => 2,
         'backoff_base_s' => 60,
         'backoff_max_s' => 21600,
         'retry_after_cap_s' => 86400,

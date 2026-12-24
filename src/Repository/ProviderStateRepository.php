@@ -10,25 +10,34 @@ use DateTimeImmutable;
 
 final class ProviderStateRepository
 {
-    public function __construct(private readonly Database $db)
-    {
+    public function __construct(
+        private readonly Database $db,
+        private readonly MetaRepository $meta,
+    ) {
     }
 
     public function get(string $provider): ProviderState
     {
-        $row = $this->db->fetchOne('SELECT * FROM provider_state WHERE provider = ?', [$provider]);
-        if ($row === null) {
+        $raw = $this->meta->get($this->key($provider));
+        if ($raw === null || $raw === '') {
+            return new ProviderState($provider);
+        }
+        $data = json_decode($raw, true);
+        if (!is_array($data)) {
             return new ProviderState($provider);
         }
 
         return new ProviderState(
             $provider,
-            (int) $row['consecutive_failures'],
-            self::time($row['backoff_until']),
-            self::time($row['circuit_open_until']),
-            self::time($row['last_request_at']),
-            isset($row['last_request_subsec']) ? (int) $row['last_request_subsec'] : 0,
-            is_string($row['last_error']) ? $row['last_error'] : null,
+            (int) ($data['consecutive_failures'] ?? 0),
+            self::time($data['backoff_until'] ?? null),
+            self::time($data['circuit_open_until'] ?? null),
+            self::time($data['last_request_at'] ?? null),
+            (int) ($data['last_request_subsec'] ?? 0),
+            self::time($data['last_request_finished_at'] ?? null),
+            (int) ($data['last_request_finished_subsec'] ?? 0),
+            (bool) ($data['manual_block'] ?? false),
+            is_string($data['last_error'] ?? null) ? $data['last_error'] : null,
         );
     }
 
@@ -36,8 +45,12 @@ final class ProviderStateRepository
     public function all(): array
     {
         $states = [];
-        foreach ($this->db->fetchAll('SELECT provider FROM provider_state ORDER BY provider') as $row) {
-            $states[] = $this->get((string) $row['provider']);
+        foreach ($this->db->fetchAll("SELECT key FROM meta WHERE key LIKE 'provider.%' ORDER BY key") as $row) {
+            $key = (string) $row['key'];
+            $provider = substr($key, strlen('provider.'));
+            if ($provider !== '') {
+                $states[] = $this->get($provider);
+            }
         }
 
         return $states;
@@ -45,24 +58,40 @@ final class ProviderStateRepository
 
     public function touch(string $provider, DateTimeImmutable $now): void
     {
-        $subsec = (int) $now->format('u');
-        $this->db->execute(
-            'INSERT INTO provider_state (provider, last_request_at, last_request_subsec) VALUES (?, ?, ?)
-             ON CONFLICT(provider) DO UPDATE SET
-                last_request_at = excluded.last_request_at,
-                last_request_subsec = excluded.last_request_subsec',
-            [$provider, Time::iso($now), $subsec],
-        );
+        $state = $this->get($provider);
+        $data = $this->encode($state);
+        $data['last_request_at'] = Time::iso($now);
+        $data['last_request_subsec'] = (int) $now->format('u');
+        $this->meta->set($this->key($provider), json_encode($data, JSON_THROW_ON_ERROR));
+    }
+
+    public function touchFinished(string $provider, DateTimeImmutable $now): void
+    {
+        $state = $this->get($provider);
+        $data = $this->encode($state);
+        $data['last_request_finished_at'] = Time::iso($now);
+        $data['last_request_finished_subsec'] = (int) $now->format('u');
+        $this->meta->set($this->key($provider), json_encode($data, JSON_THROW_ON_ERROR));
     }
 
     public function recordSuccess(string $provider): void
     {
-        $this->db->execute(
-            'INSERT INTO provider_state (provider, consecutive_failures) VALUES (?, 0)
-             ON CONFLICT(provider) DO UPDATE SET
-                consecutive_failures = 0, backoff_until = NULL, circuit_open_until = NULL, last_error = NULL',
-            [$provider],
-        );
+        $data = $this->encode($this->get($provider));
+        $data['consecutive_failures'] = 0;
+        $data['backoff_until'] = null;
+        $data['circuit_open_until'] = null;
+        $data['manual_block'] = false;
+        $data['last_error'] = null;
+        $this->meta->set($this->key($provider), json_encode($data, JSON_THROW_ON_ERROR));
+    }
+
+    public function recordManualBlock(string $provider, string $error): void
+    {
+        $data = $this->encode($this->get($provider));
+        $data['manual_block'] = true;
+        $data['consecutive_failures'] = max((int) ($data['consecutive_failures'] ?? 0), 1);
+        $data['last_error'] = mb_substr($error, 0, 500);
+        $this->meta->set($this->key($provider), json_encode($data, JSON_THROW_ON_ERROR));
     }
 
     public function recordFailure(
@@ -72,26 +101,41 @@ final class ProviderStateRepository
         ?DateTimeImmutable $circuitOpenUntil,
         string $error,
     ): void {
-        $this->db->execute(
-            'INSERT INTO provider_state (provider, consecutive_failures, backoff_until, circuit_open_until, last_error)
-             VALUES (?, ?, ?, ?, ?)
-             ON CONFLICT(provider) DO UPDATE SET
-                consecutive_failures = excluded.consecutive_failures,
-                backoff_until = excluded.backoff_until,
-                circuit_open_until = excluded.circuit_open_until,
-                last_error = excluded.last_error',
-            [
-                $provider,
-                $failures,
-                $backoffUntil === null ? null : Time::iso($backoffUntil),
-                $circuitOpenUntil === null ? null : Time::iso($circuitOpenUntil),
-                mb_substr($error, 0, 500),
-            ],
-        );
+        $data = $this->encode($this->get($provider));
+        $data['consecutive_failures'] = $failures;
+        $data['backoff_until'] = $backoffUntil === null ? null : Time::iso($backoffUntil);
+        $data['circuit_open_until'] = $circuitOpenUntil === null ? null : Time::iso($circuitOpenUntil);
+        $data['last_error'] = mb_substr($error, 0, 500);
+        $this->meta->set($this->key($provider), json_encode($data, JSON_THROW_ON_ERROR));
     }
 
-    private static function time(mixed $value): ?DateTimeImmutable
+    private function key(string $provider): string
     {
-        return is_string($value) && $value !== '' ? Time::parse($value) : null;
+        return 'provider.' . $provider;
+    }
+
+    /** @return array<string,mixed> */
+    private function encode(ProviderState $state): array
+    {
+        return [
+            'consecutive_failures' => $state->consecutiveFailures,
+            'backoff_until' => $state->backoffUntil === null ? null : Time::iso($state->backoffUntil),
+            'circuit_open_until' => $state->circuitOpenUntil === null ? null : Time::iso($state->circuitOpenUntil),
+            'last_request_at' => $state->lastRequestAt === null ? null : Time::iso($state->lastRequestAt),
+            'last_request_subsec' => $state->lastRequestSubsec,
+            'last_request_finished_at' => $state->lastRequestFinishedAt === null ? null : Time::iso($state->lastRequestFinishedAt),
+            'last_request_finished_subsec' => $state->lastRequestFinishedSubsec,
+            'manual_block' => $state->manualBlock,
+            'last_error' => $state->lastError,
+        ];
+    }
+
+    private static function time(mixed $iso): ?DateTimeImmutable
+    {
+        if (!is_string($iso) || $iso === '') {
+            return null;
+        }
+
+        return Time::parse($iso);
     }
 }

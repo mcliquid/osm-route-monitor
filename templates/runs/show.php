@@ -6,7 +6,7 @@ declare(strict_types=1);
  * @var \App\Repository\RunRecord $run
  * @var ?\App\Repository\RouteRecord $route
  * @var list<\App\Repository\ChunkRecord> $chunks
- * @var list<\App\Repository\DeviationRecord> $deviations
+ * @var list<\App\Repository\FindingRecord> $findings
  * @var \App\Support\Format $fmt
  */
 ?>
@@ -30,6 +30,13 @@ declare(strict_types=1);
         <dt>Engine</dt><dd><?= e($run->engineVersion ?? '–') ?></dd>
         <?php if ($run->errorMessage !== null && $run->errorMessage !== ''): ?>
             <dt>Hinweis</dt><dd><?= e($run->errorMessage) ?></dd>
+        <?php endif; ?>
+        <?php if (($run->summary['mail_delivery'] ?? '') === 'failed'): ?>
+            <dt>Mail</dt>
+            <dd class="alert alert-warning"><?= e((string) ($run->summary['mail_delivery_error'] ?? 'Versand fehlgeschlagen')) ?></dd>
+        <?php elseif (!empty($run->summary['waiting_for_budget'])): ?>
+            <dt>Fortsetzung</dt>
+            <dd>Wartet auf Zeitbudget – wird im nächsten Cron-Aufruf fortgesetzt.</dd>
         <?php endif; ?>
     </dl>
 </section>
@@ -56,7 +63,7 @@ declare(strict_types=1);
             </thead>
             <tbody>
             <?php foreach ($chunks as $chunk): ?>
-                <tr>
+                <tr class="<?= e($chunk->status === 'failed' ? 'row-failed' : '') ?>">
                     <td><?= e($chunk->chunkIndex) ?></td>
                     <td><?= e($chunk->status) ?></td>
                     <td><?= e($chunk->attempts) ?></td>
@@ -70,7 +77,7 @@ declare(strict_types=1);
 
 <section class="card section-gap">
     <h2>Abweichungen</h2>
-    <?php if ($deviations === []): ?>
+    <?php if ($findings === []): ?>
         <p class="muted">Keine Abweichungen in diesem Lauf.</p>
     <?php else: ?>
         <table class="table">
@@ -78,19 +85,13 @@ declare(strict_types=1);
             <tr><th>Art</th><th>Bereich</th><th>Δ Länge</th><th>Schwere</th><th>Meldung</th></tr>
             </thead>
             <tbody>
-            <?php foreach ($deviations as $d): ?>
+            <?php foreach ($findings as $finding): ?>
                 <tr>
-                    <td><?= e($fmt->findingKind($d->kind)) ?></td>
-                    <td><?= e($fmt->km($d->refFromM)) ?>–<?= e($fmt->km($d->refToM)) ?></td>
-                    <td><?= e(number_format($d->deltaLengthM, 0, ',', '.')) ?> m</td>
-                    <td><?= e($fmt->findingSeverity($d->severity)) ?></td>
-                    <td>
-                        <?php if ($d->findingId !== null): ?>
-                            <a href="/findings/<?= e($d->findingId) ?>">#<?= e($d->findingId) ?></a>
-                        <?php else: ?>
-                            –
-                        <?php endif; ?>
-                    </td>
+                    <td><?= e($fmt->findingKind($finding->kind)) ?></td>
+                    <td><?= e($fmt->km($finding->refFromM)) ?>–<?= e($fmt->km($finding->refToM)) ?></td>
+                    <td><?= e(number_format($finding->deltaLengthM, 0, ',', '.')) ?> m</td>
+                    <td><?= e($fmt->findingSeverity($finding->severity)) ?></td>
+                    <td><a href="/findings/<?= e($finding->id) ?>">#<?= e($finding->id) ?></a></td>
                 </tr>
             <?php endforeach; ?>
             </tbody>

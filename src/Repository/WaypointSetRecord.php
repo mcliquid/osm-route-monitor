@@ -10,11 +10,11 @@ final class WaypointSetRecord
 {
     public function __construct(
         public readonly int $id,
-        public readonly int $routeId,
-        public readonly int $version,
-        public readonly string $source,
         public readonly WaypointPlan $plan,
-        public readonly string $createdAt,
+        public readonly int $routeId = 0,
+        public readonly int $version = 1,
+        public readonly string $source = 'auto',
+        public readonly string $createdAt = '',
     ) {
     }
 
@@ -23,10 +23,10 @@ final class WaypointSetRecord
     {
         return new self(
             Row::int($row, 'id'),
+            WaypointPlan::fromJson(Row::string($row, 'waypoints')),
             Row::int($row, 'route_id'),
             Row::int($row, 'version'),
             Row::string($row, 'source'),
-            WaypointPlan::fromJson(Row::string($row, 'waypoints')),
             Row::string($row, 'created_at'),
         );
     }

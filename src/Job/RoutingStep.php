@@ -28,12 +28,13 @@ use App\Support\Time;
 /**
  * The "routing" step shared by setup and check runs (SPECIFICATION sections 9 and 10): one chunk = one request.
  *
- * Chunk states: 'pending' (possibly with next_attempt_at and the error_class of the last attempt), 'done',
- * 'failed_transient' (attempts exhausted or blocked) and 'failed_routing' (routing failure confirmed by one retry).
+ * Chunk states: 'open' (possibly with next_attempt_at and the error_class of the last attempt), 'done',
+ * 'failed' (attempts exhausted or blocked) and 'no_route' (routing failure confirmed by one retry).
  */
 final class RoutingStep
 {
-    public const ROUTING_FAILURE_RETRY_S = 900;
+    /** Minimum wait before retrying a „no route“ chunk (SCOPE_RESET §4.4: 1 hour). */
+    public const ROUTING_FAILURE_RETRY_S = 3600;
 
     public function __construct(
         private readonly ChunkRepository $chunks,
@@ -56,11 +57,11 @@ final class RoutingStep
         $now = $this->clock->now();
         $chunk = $this->chunks->nextRoutable($run->id, Time::iso($now));
         if ($chunk === null) {
-            return $this->chunks->statusCounts($run->id)['pending'] > 0 ? StepResult::YIELD : null;
+            return $this->chunks->statusCounts($run->id)['open'] > 0 ? StepResult::YIELD : null;
         }
         if ($chunk->attempts >= $this->maxAttempts) {
             // A request was started but never finished (PHP limit, crash): the attempts are used up.
-            $this->chunks->markFailed($chunk->id, 'failed_transient', $chunk->errorClass ?? ErrorClass::NETWORK->value, $chunk->httpStatus, $chunk->errorMessage ?? 'Abgebrochen', null);
+            $this->chunks->markFailed($chunk->id, 'failed', $chunk->errorClass ?? ErrorClass::NETWORK->value, $chunk->httpStatus, $chunk->errorMessage ?? 'Abgebrochen', null);
 
             return StepResult::CONTINUE;
         }
@@ -112,12 +113,12 @@ final class RoutingStep
 
             case ErrorClass::ROUTING_FAILURE:
                 if ($chunk->errorClass === ErrorClass::ROUTING_FAILURE->value) {
-                    $this->chunks->markFailed($chunk->id, 'failed_routing', $e->class->value, $e->httpStatus, $e->getMessage(), null);
+                    $this->chunks->markFailed($chunk->id, 'no_route', $e->class->value, $e->httpStatus, $e->getMessage(), null);
                 } elseif ($attempts >= $this->maxAttempts) {
                     // Not confirmed by a retry: stays technical, never a finding.
-                    $this->chunks->markFailed($chunk->id, 'failed_transient', $e->class->value, $e->httpStatus, $e->getMessage(), null);
+                    $this->chunks->markFailed($chunk->id, 'failed', $e->class->value, $e->httpStatus, $e->getMessage(), null);
                 } else {
-                    $this->chunks->markFailed($chunk->id, 'pending', $e->class->value, $e->httpStatus, $e->getMessage(), Time::iso($now->modify('+' . self::ROUTING_FAILURE_RETRY_S . ' seconds')));
+                    $this->chunks->markFailed($chunk->id, 'open', $e->class->value, $e->httpStatus, $e->getMessage(), Time::iso($now->modify('+' . self::ROUTING_FAILURE_RETRY_S . ' seconds')));
                 }
                 $this->logger->info('routing failure', $context);
 
@@ -125,10 +126,10 @@ final class RoutingStep
 
             default:
                 if ($e->class->isFatalForProvider() || $attempts >= $this->maxAttempts) {
-                    $this->chunks->markFailed($chunk->id, 'failed_transient', $e->class->value, $e->httpStatus, $e->getMessage(), null);
+                    $this->chunks->markFailed($chunk->id, 'failed', $e->class->value, $e->httpStatus, $e->getMessage(), null);
                 } else {
                     $delay = max($this->backoff->delaySeconds($attempts), $e->retryAfterSeconds ?? 0);
-                    $this->chunks->markFailed($chunk->id, 'pending', $e->class->value, $e->httpStatus, $e->getMessage(), Time::iso($now->modify('+' . $delay . ' seconds')));
+                    $this->chunks->markFailed($chunk->id, 'open', $e->class->value, $e->httpStatus, $e->getMessage(), Time::iso($now->modify('+' . $delay . ' seconds')));
                 }
                 $this->logger->warning('routing error', $context);
 

@@ -8,12 +8,12 @@ use App\Db\Database;
 use PDOException;
 
 /**
- * Check runs and setup runs (table check_runs).
+ * Check runs and setup runs (table runs).
  */
 final class RunRepository
 {
-    private const ACTIVE = "'queued','probing','routing','comparing','attributing'";
-    private const IN_PROGRESS = "'probing','routing','comparing','attributing'";
+    private const ACTIVE = "'waiting','running'";
+    private const IN_PROGRESS = "'running'";
 
     public function __construct(private readonly Database $db)
     {
@@ -26,29 +26,35 @@ final class RunRepository
     public function latestGeometry(int $routeId): ?string
     {
         $value = $this->db->fetchValue(
-            "SELECT geometry FROM check_runs WHERE route_id = ? AND status = 'completed' AND trigger <> 'setup'
-               AND geometry IS NOT NULL AND geometry <> ''
-               AND json_extract(summary, '$.partial') IS NOT TRUE
-               AND json_extract(summary, '$.coverage_complete') = 1
-               AND (outcome IS NULL OR outcome NOT IN ('routing_failure'))
+            "SELECT json_extract(summary, '$.geometry') FROM runs
+             WHERE route_id = ? AND status = 'completed' AND kind = 'check'
+               AND COALESCE(json_extract(summary, '$.partial'), 0) IN (0, 'false', false)
+               AND COALESCE(json_extract(summary, '$.coverage_complete'), 1) IN (1, 'true', true)
              ORDER BY id DESC LIMIT 1",
             [$routeId],
         );
 
-        return is_string($value) && $value !== '' ? $value : null;
+        return is_string($value) && $value !== '' && $value !== 'null' ? trim($value, '"') : null;
     }
 
     /**
      * @param array<string,mixed> $summary
      * @throws RunAlreadyActive if the route already has an active run
      */
-    public function insert(int $routeId, ?int $referenceId, int $waypointSetId, string $trigger, string $nowIso, array $summary = []): int
-    {
+    public function insert(
+        int $routeId,
+        ?int $referenceId,
+        string $kind,
+        string $trigger,
+        string $waypointsJson,
+        string $nowIso,
+        array $summary = [],
+    ): int {
         try {
             $this->db->execute(
-                "INSERT INTO check_runs (route_id, reference_id, waypoint_set_id, trigger, status, queued_at, summary)
-                 VALUES (?, ?, ?, ?, 'queued', ?, ?)",
-                [$routeId, $referenceId, $waypointSetId, $trigger, $nowIso, Row::encode($summary)],
+                "INSERT INTO runs (route_id, reference_id, kind, trigger, waypoints, status, queued_at, summary)
+                 VALUES (?, ?, ?, ?, ?, 'waiting', ?, ?)",
+                [$routeId, $referenceId, $kind, $trigger, $waypointsJson, $nowIso, Row::encode($summary)],
             );
         } catch (PDOException $e) {
             if (str_contains($e->getMessage(), 'UNIQUE') || $e->getCode() === '23000') {
@@ -62,7 +68,7 @@ final class RunRepository
 
     public function find(int $id): ?RunRecord
     {
-        $row = $this->db->fetchOne('SELECT * FROM check_runs WHERE id = ?', [$id]);
+        $row = $this->db->fetchOne('SELECT * FROM runs WHERE id = ?', [$id]);
 
         return $row === null ? null : RunRecord::fromRow($row);
     }
@@ -81,10 +87,10 @@ final class RunRepository
     public function nextInProgressExcept(array $exclude): ?RunRecord
     {
         if ($exclude === []) {
-            $row = $this->db->fetchOne('SELECT * FROM check_runs WHERE status IN (' . self::IN_PROGRESS . ') ORDER BY started_at, id LIMIT 1');
+            $row = $this->db->fetchOne('SELECT * FROM runs WHERE status IN (' . self::IN_PROGRESS . ') ORDER BY started_at, id LIMIT 1');
         } else {
             $row = $this->db->fetchOne(
-                'SELECT * FROM check_runs WHERE status IN (' . self::IN_PROGRESS . ') AND id NOT IN ('
+                'SELECT * FROM runs WHERE status IN (' . self::IN_PROGRESS . ') AND id NOT IN ('
                 . implode(',', array_fill(0, count($exclude), '?')) . ') ORDER BY started_at, id LIMIT 1',
                 $exclude,
             );
@@ -97,7 +103,7 @@ final class RunRepository
     public function nextQueued(): ?RunRecord
     {
         $row = $this->db->fetchOne(
-            "SELECT * FROM check_runs WHERE status = 'queued'
+            "SELECT * FROM runs WHERE status = 'waiting'
              ORDER BY CASE trigger WHEN 'scheduled' THEN 1 ELSE 0 END, queued_at, id LIMIT 1",
         );
 
@@ -106,7 +112,7 @@ final class RunRepository
 
     public function activeForRoute(int $routeId): ?RunRecord
     {
-        $row = $this->db->fetchOne('SELECT * FROM check_runs WHERE route_id = ? AND status IN (' . self::ACTIVE . ') LIMIT 1', [$routeId]);
+        $row = $this->db->fetchOne('SELECT * FROM runs WHERE route_id = ? AND status IN (' . self::ACTIVE . ') LIMIT 1', [$routeId]);
 
         return $row === null ? null : RunRecord::fromRow($row);
     }
@@ -118,19 +124,19 @@ final class RunRepository
         }
 
         return (int) $this->db->fetchValue(
-            'SELECT COUNT(*) FROM check_runs WHERE status IN (' . implode(',', array_fill(0, count($states), '?')) . ')',
+            'SELECT COUNT(*) FROM runs WHERE status IN (' . implode(',', array_fill(0, count($states), '?')) . ')',
             $states,
         );
     }
 
     public function markStarted(int $id, string $status, string $nowIso): void
     {
-        $this->tryAdvanceStatus($id, 'queued', $status, $nowIso);
+        $this->tryAdvanceStatus($id, 'waiting', $status, $nowIso);
     }
 
     public function setStatus(int $id, string $status): void
     {
-        $this->db->execute('UPDATE check_runs SET status = ? WHERE id = ?', [$status, $id]);
+        $this->db->execute('UPDATE runs SET status = ? WHERE id = ?', [$status, $id]);
     }
 
     /** Conditional status transition; returns whether the row was updated (AUDIT-003). */
@@ -138,13 +144,13 @@ final class RunRepository
     {
         if ($nowIso !== null) {
             return $this->db->execute(
-                'UPDATE check_runs SET status = ?, started_at = COALESCE(started_at, ?) WHERE id = ? AND status = ?',
+                'UPDATE runs SET status = ?, started_at = COALESCE(started_at, ?) WHERE id = ? AND status = ?',
                 [$newStatus, $nowIso, $id, $expectedStatus],
             ) > 0;
         }
 
         return $this->db->execute(
-            'UPDATE check_runs SET status = ? WHERE id = ? AND status = ?',
+            'UPDATE runs SET status = ? WHERE id = ? AND status = ?',
             [$newStatus, $id, $expectedStatus],
         ) > 0;
     }
@@ -152,62 +158,109 @@ final class RunRepository
     public function isActive(int $id): bool
     {
         $value = $this->db->fetchValue(
-            'SELECT 1 FROM check_runs WHERE id = ? AND status IN (' . self::ACTIVE . ') LIMIT 1',
+            'SELECT 1 FROM runs WHERE id = ? AND status IN (' . self::ACTIVE . ') LIMIT 1',
             [$id],
         );
 
         return $value !== null;
     }
 
-    public function setProbe(int $id, ?string $dataTimestamp, ?string $fingerprint, ?string $profileHash): void
+    public function setProbe(int $id, ?string $profileHash): void
     {
-        $this->db->execute(
-            'UPDATE check_runs SET data_timestamp = ?, data_fingerprint = ?, profile_hash = ? WHERE id = ?',
-            [$dataTimestamp, $fingerprint, $profileHash, $id],
+        if ($profileHash === null || $profileHash === '') {
+            return;
+        }
+        $this->db->execute('UPDATE runs SET profile_hash = ? WHERE id = ?', [$profileHash, $id]);
+    }
+
+    public function setWaypointsAndPass(int $id, string $waypointsJson, int $pass): void
+    {
+        $this->db->execute('UPDATE runs SET waypoints = ?, pass = ? WHERE id = ?', [$waypointsJson, $pass, $id]);
+    }
+
+    public function lastManualTriggerAt(int $routeId): ?string
+    {
+        $value = $this->db->fetchValue(
+            "SELECT queued_at FROM runs WHERE route_id = ? AND trigger IN ('manual','recheck') ORDER BY queued_at DESC LIMIT 1",
+            [$routeId],
+        );
+
+        return is_string($value) ? $value : null;
+    }
+
+    public function countManualTriggersForRouteSince(int $routeId, string $sinceIso): int
+    {
+        return (int) $this->db->fetchValue(
+            "SELECT COUNT(*) FROM runs WHERE route_id = ? AND trigger IN ('manual','recheck') AND queued_at >= ?",
+            [$routeId, $sinceIso],
+        );
+    }
+
+    public function countManualTriggersSince(string $sinceIso): int
+    {
+        return (int) $this->db->fetchValue(
+            "SELECT COUNT(*) FROM runs WHERE trigger IN ('manual','recheck') AND queued_at >= ?",
+            [$sinceIso],
         );
     }
 
     public function setChunkCounts(int $id, int $total, int $done): void
     {
-        $this->db->execute('UPDATE check_runs SET chunks_total = ?, chunks_done = ? WHERE id = ?', [$total, $done, $id]);
+        $this->db->execute('UPDATE runs SET chunks_total = ?, chunks_done = ? WHERE id = ?', [$total, $done, $id]);
     }
 
     public function setEngineVersion(int $id, string $engineVersion): void
     {
-        $this->db->execute('UPDATE check_runs SET engine_version = ? WHERE id = ?', [$engineVersion, $id]);
+        $this->db->execute('UPDATE runs SET engine_version = ? WHERE id = ?', [$engineVersion, $id]);
     }
 
-    public function setWaypointSet(int $id, int $waypointSetId): void
+    public function setWaypoints(int $id, string $waypointsJson): void
     {
-        $this->db->execute('UPDATE check_runs SET waypoint_set_id = ? WHERE id = ?', [$waypointSetId, $id]);
+        $this->db->execute('UPDATE runs SET waypoints = ? WHERE id = ?', [$waypointsJson, $id]);
     }
 
-    public function saveResult(int $id, ?string $geometry, float $lengthM, string $snapsJson, string $engineVersion, ?string $outcome): void
+  public function saveResult(int $id, ?string $geometry, float $lengthM, string $snapsJson, string $engineVersion, ?string $outcome): void
     {
+        $run = $this->find($id);
+        $summary = $run?->summary ?? [];
+        if ($geometry !== null) {
+            $summary['geometry'] = $geometry;
+        }
+        $summary['length_m'] = $lengthM;
+        $summary['waypoint_snaps'] = $snapsJson;
         $this->db->execute(
-            'UPDATE check_runs SET geometry = ?, length_m = ?, waypoint_snaps = ?, engine_version = ?, outcome = ? WHERE id = ?',
-            [$geometry, $lengthM, $snapsJson, $engineVersion, $outcome, $id],
+            'UPDATE runs SET engine_version = ?, outcome = ?, summary = ? WHERE id = ?',
+            [$engineVersion, $outcome, Row::encode($summary), $id],
         );
     }
 
     /** @param array<array-key,mixed> $summary */
     public function setSummary(int $id, array $summary): void
     {
-        $this->db->execute('UPDATE check_runs SET summary = ? WHERE id = ?', [Row::encode($summary), $id]);
+        $this->db->execute('UPDATE runs SET summary = ? WHERE id = ?', [Row::encode($summary), $id]);
     }
 
     public function finish(int $id, string $status, string $nowIso, ?string $errorClass = null, ?string $errorMessage = null): void
     {
+        unset($errorClass);
         $this->db->execute(
-            'UPDATE check_runs SET status = ?, finished_at = ?, error_class = COALESCE(?, error_class), error_message = COALESCE(?, error_message) WHERE id = ?',
-            [$status, $nowIso, $errorClass, $errorMessage === null ? null : mb_substr($errorMessage, 0, 500), $id],
+            'UPDATE runs SET status = ?, finished_at = ?, error_message = COALESCE(?, error_message) WHERE id = ?',
+            [$status, $nowIso, $errorMessage === null ? null : mb_substr($errorMessage, 0, 500), $id],
         );
+    }
+
+    public function bumpLocalAttempts(int $id): int
+    {
+        $this->db->execute('UPDATE runs SET local_attempts = local_attempts + 1 WHERE id = ?', [$id]);
+        $run = $this->find($id);
+
+        return $run?->localAttempts ?? 0;
     }
 
     /** @return list<RunRecord> newest first */
     public function forRoute(int $routeId, int $limit = 50): array
     {
-        return $this->records('SELECT * FROM check_runs WHERE route_id = ? ORDER BY id DESC LIMIT ' . max(1, $limit), [$routeId]);
+        return $this->records('SELECT * FROM runs WHERE route_id = ? ORDER BY id DESC LIMIT ' . max(1, $limit), [$routeId]);
     }
 
     /**
@@ -218,7 +271,7 @@ final class RunRepository
     public function completedChecks(int $routeId, int $referenceId, ?int $beforeRunId = null, int $limit = 20): array
     {
         return $this->records(
-            "SELECT * FROM check_runs WHERE route_id = ? AND reference_id = ? AND status = 'completed' AND trigger <> 'setup' AND id < ?
+            "SELECT * FROM runs WHERE route_id = ? AND reference_id = ? AND status = 'completed' AND kind = 'check' AND id < ?
              ORDER BY id DESC LIMIT " . max(1, $limit),
             [$routeId, $referenceId, $beforeRunId ?? PHP_INT_MAX],
         );
@@ -229,12 +282,12 @@ final class RunRepository
     {
         $count = 0;
         $rows = $this->db->fetchAll(
-            "SELECT status FROM check_runs WHERE route_id = ? AND trigger <> 'setup' AND status IN ('completed','skipped_unchanged','failed_technical')
+            "SELECT status FROM runs WHERE route_id = ? AND kind = 'check' AND status IN ('completed','failed')
              ORDER BY id DESC LIMIT 20",
             [$routeId],
         );
         foreach ($rows as $row) {
-            if ($row['status'] !== 'failed_technical') {
+            if ($row['status'] !== 'failed') {
                 break;
             }
             $count++;
@@ -246,7 +299,7 @@ final class RunRepository
     /** Most recent setup run of the route. */
     public function latestSetup(int $routeId): ?RunRecord
     {
-        $row = $this->db->fetchOne("SELECT * FROM check_runs WHERE route_id = ? AND trigger = 'setup' ORDER BY id DESC LIMIT 1", [$routeId]);
+        $row = $this->db->fetchOne("SELECT * FROM runs WHERE route_id = ? AND kind = 'setup' ORDER BY id DESC LIMIT 1", [$routeId]);
 
         return $row === null ? null : RunRecord::fromRow($row);
     }
@@ -259,22 +312,22 @@ final class RunRepository
     public function cancelActiveChecks(int $routeId, string $nowIso): int
     {
         $this->db->execute(
-            "DELETE FROM check_chunks WHERE status = 'pending'
-               AND run_id IN (SELECT id FROM check_runs WHERE route_id = ? AND trigger <> 'setup' AND status IN (" . self::ACTIVE . '))',
+            "DELETE FROM run_chunks WHERE status = 'open'
+               AND run_id IN (SELECT id FROM runs WHERE route_id = ? AND kind = 'check' AND status IN (" . self::ACTIVE . '))',
             [$routeId],
         );
 
         return $this->db->execute(
-            "UPDATE check_runs SET status = 'cancelled', finished_at = ? WHERE route_id = ? AND trigger <> 'setup' AND status IN (" . self::ACTIVE . ')',
+            "UPDATE runs SET status = 'cancelled', finished_at = ? WHERE route_id = ? AND kind = 'check' AND status IN (" . self::ACTIVE . ')',
             [$nowIso, $routeId],
         );
     }
 
     public function cancel(int $id, string $nowIso, string $reason): void
     {
-        $this->db->execute("DELETE FROM check_chunks WHERE run_id = ? AND status = 'pending'", [$id]);
+        $this->db->execute("DELETE FROM run_chunks WHERE run_id = ? AND status = 'open'", [$id]);
         $this->db->execute(
-            "UPDATE check_runs SET status = 'cancelled', finished_at = ?, error_message = ? WHERE id = ? AND status IN (" . self::ACTIVE . ')',
+            "UPDATE runs SET status = 'cancelled', finished_at = ?, error_message = ? WHERE id = ? AND status IN (" . self::ACTIVE . ')',
             [$nowIso, $reason, $id],
         );
     }
@@ -288,7 +341,7 @@ final class RunRepository
     {
         $out = [];
         $rows = $this->db->fetchAll(
-            'SELECT c.run_id, SUM(c.attempts) AS n FROM check_chunks c JOIN check_runs r ON r.id = c.run_id WHERE r.route_id = ? GROUP BY c.run_id',
+            'SELECT c.run_id, SUM(c.attempts) AS n FROM run_chunks c JOIN runs r ON r.id = c.run_id WHERE r.route_id = ? GROUP BY c.run_id',
             [$routeId],
         );
         foreach ($rows as $row) {
@@ -302,7 +355,7 @@ final class RunRepository
     public function lastFinishedCheck(int $routeId): ?RunRecord
     {
         $row = $this->db->fetchOne(
-            "SELECT * FROM check_runs WHERE route_id = ? AND trigger <> 'setup' AND finished_at IS NOT NULL ORDER BY id DESC LIMIT 1",
+            "SELECT * FROM runs WHERE route_id = ? AND kind = 'check' AND finished_at IS NOT NULL ORDER BY id DESC LIMIT 1",
             [$routeId],
         );
 
@@ -320,18 +373,29 @@ final class RunRepository
         $keep = "SELECT first_run_id FROM findings WHERE state <> 'resolved'
                  UNION SELECT last_seen_run_id FROM findings WHERE state <> 'resolved'";
         $this->db->execute(
-            "UPDATE check_chunks SET geometry = NULL, way_segments = NULL
+            "UPDATE run_chunks SET geometry = NULL, way_segments = NULL
              WHERE geometry IS NOT NULL
-               AND run_id IN (SELECT id FROM check_runs WHERE finished_at IS NOT NULL AND finished_at < ? AND trigger <> 'setup')
+               AND run_id IN (SELECT id FROM runs WHERE finished_at IS NOT NULL AND finished_at < ? AND kind = 'check')
                AND run_id NOT IN ({$keep})",
             [$beforeIso],
         );
 
-        return $this->db->execute(
-            "UPDATE check_runs SET geometry = NULL, waypoint_snaps = NULL
-             WHERE geometry IS NOT NULL AND finished_at IS NOT NULL AND finished_at < ? AND trigger <> 'setup' AND id NOT IN ({$keep})",
+        $rows = $this->db->fetchAll(
+            "SELECT id, summary FROM runs WHERE finished_at IS NOT NULL AND finished_at < ? AND kind = 'check' AND id NOT IN ({$keep})",
             [$beforeIso],
         );
+        $cleared = 0;
+        foreach ($rows as $row) {
+            $summary = Row::json($row, 'summary');
+            if (!isset($summary['geometry']) && !isset($summary['waypoint_snaps'])) {
+                continue;
+            }
+            unset($summary['geometry'], $summary['waypoint_snaps']);
+            $this->db->execute('UPDATE runs SET summary = ? WHERE id = ?', [Row::encode($summary), Row::int($row, 'id')]);
+            $cleared++;
+        }
+
+        return $cleared;
     }
 
     /**

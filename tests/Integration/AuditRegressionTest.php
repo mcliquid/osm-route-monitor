@@ -25,28 +25,81 @@ final class AuditRegressionTest extends TestCase
     {
         $h = new JobHarness();
         $routeId = RouteHarness::activeRoute($h);
-        $setId = $h->references->current($routeId)?->waypointSetId;
-        self::assertNotNull($setId);
+        $ref = $h->references->current($routeId);
+        self::assertNotNull($ref);
+        $wp = $ref->waypointsJson;
         $full = Polyline::encode(GeoFactory::line(2000.0, 50.0));
         $partial = Polyline::encode(GeoFactory::line(2000.0, 30.0));
 
         $h->db->execute(
-            "INSERT INTO check_runs (route_id, waypoint_set_id, trigger, status, queued_at, finished_at, geometry, summary)
-             VALUES (?, ?, 'manual', 'completed', '2027-01-10T00:00:00Z', '2027-01-10T01:00:00Z', ?, ?)",
-            [$routeId, $setId, $full, '{"partial":false,"coverage_complete":true}'],
+            "INSERT INTO runs (route_id, reference_id, kind, waypoints, trigger, status, queued_at, finished_at, summary)
+             VALUES (?, ?, 'check', ?, 'manual', 'completed', '2027-01-10T00:00:00Z', '2027-01-10T01:00:00Z', ?)",
+            [$routeId, $ref->id, $wp, json_encode(['partial' => false, 'coverage_complete' => true, 'geometry' => $full], JSON_THROW_ON_ERROR)],
         );
         $h->db->execute(
-            "INSERT INTO check_runs (route_id, waypoint_set_id, trigger, status, queued_at, finished_at, geometry, summary)
-             VALUES (?, ?, 'manual', 'completed', '2027-01-11T00:00:00Z', '2027-01-11T01:00:00Z', NULL, ?)",
-            [$routeId, $setId, '{"partial":true,"coverage_complete":false}'],
+            "INSERT INTO runs (route_id, reference_id, kind, waypoints, trigger, status, queued_at, finished_at, summary)
+             VALUES (?, ?, 'check', ?, 'manual', 'completed', '2027-01-11T00:00:00Z', '2027-01-11T01:00:00Z', ?)",
+            [$routeId, $ref->id, $wp, '{"partial":true,"coverage_complete":false}'],
         );
         $h->db->execute(
-            "INSERT INTO check_runs (route_id, waypoint_set_id, trigger, status, queued_at, finished_at, geometry, summary)
-             VALUES (?, ?, 'manual', 'completed', '2027-01-12T00:00:00Z', '2027-01-12T01:00:00Z', ?, ?)",
-            [$routeId, $setId, $partial, '{"partial":true,"coverage_complete":false}'],
+            "INSERT INTO runs (route_id, reference_id, kind, waypoints, trigger, status, queued_at, finished_at, summary)
+             VALUES (?, ?, 'check', ?, 'manual', 'completed', '2027-01-12T00:00:00Z', '2027-01-12T01:00:00Z', ?)",
+            [$routeId, $ref->id, $wp, json_encode(['partial' => true, 'coverage_complete' => false, 'geometry' => $partial], JSON_THROW_ON_ERROR)],
         );
 
         self::assertSame($full, $h->runs->latestGeometry($routeId));
+    }
+
+    /**
+     * AUDIT-002/003: compare publication is atomic — a failing INSERT on findings must not leave a completed run or schedule change.
+     */
+    public function testFailedFindingWriteRollsBackPublishedCheck(): void
+    {
+        $h = new JobHarness(fake: RouteHarness::fakeForLine(3000.0));
+        $routeId = RouteHarness::activeRoute($h);
+        $h->fake->addDetour(500.0, 1800.0, RouteHarness::detourNorth(500.0, 1800.0, 300.0));
+        $h->scheduler->enqueueManual($routeId, true);
+        $run = $h->runs->nextQueued();
+        self::assertNotNull($run);
+        $deadline = $h->clock->now()->modify('+600 seconds');
+        for ($i = 0; $i < 100; $i++) {
+            $run = $h->runs->find($run->id);
+            self::assertNotNull($run);
+            if ($run->status === 'running' && $run->phase() === 'compare') {
+                break;
+            }
+            if (in_array($run->status, ['completed', 'failed', 'cancelled'], true)) {
+                self::fail('Run finished before compare phase.');
+            }
+            $h->checks->step($run, new Budget($h->clock, $deadline));
+        }
+        $run = $h->runs->find($run->id);
+        self::assertNotNull($run);
+        self::assertSame('running', $run->status);
+        self::assertSame('compare', $run->phase());
+
+        $routeBefore = $h->routes->find($routeId);
+        $nextBefore = $routeBefore?->nextCheckAt;
+        $findingsBefore = $h->findingsRepo->countForRoute($routeId);
+
+        $h->db->execute(
+            'CREATE TRIGGER audit_block_findings BEFORE INSERT ON findings BEGIN SELECT RAISE(ABORT, \'block\'); END',
+        );
+        try {
+            $h->checks->step($run, new Budget($h->clock, $deadline));
+        } catch (\PDOException) {
+            // expected
+        } finally {
+            $h->db->execute('DROP TRIGGER IF EXISTS audit_block_findings');
+        }
+
+        $after = $h->runs->find($run->id);
+        self::assertNotNull($after);
+        self::assertSame('running', $after->status);
+        self::assertSame($findingsBefore, $h->findingsRepo->countForRoute($routeId));
+        $routeAfter = $h->routes->find($routeId);
+        self::assertSame($nextBefore, $routeAfter?->nextCheckAt);
+        self::assertNull($routeAfter?->lastOkAt);
     }
 
     /** AUDIT-002 / schedule: completed check updates next_check_at (no skip after Block A). */
@@ -54,17 +107,18 @@ final class AuditRegressionTest extends TestCase
     {
         $h = new JobHarness();
         $routeId = RouteHarness::activeRoute($h);
-        $h->routes->setSchedule($routeId, null, '2020-01-01T00:00:00Z', null);
+        $h->routes->setSchedule($routeId, null, '2020-01-01T00:00:00Z');
 
         self::assertSame(1, $h->scheduler->enqueueDue());
         $h->drain(budgetS: 60, maxSlices: 10);
 
         $after = $h->routes->find($routeId);
         self::assertNotNull($after);
-        self::assertNotNull($after->lastRunId);
-        $run = $h->runs->find((int) $after->lastRunId);
+        self::assertNotNull($after->lastOkAt);
+        $run = $h->runs->lastFinishedCheck($routeId);
         self::assertNotNull($run);
         self::assertSame('completed', $run->status);
+        self::assertSame($after->lastOkAt, $run->finishedAt);
         self::assertNotNull($after->nextCheckAt);
     }
 
@@ -79,14 +133,14 @@ final class AuditRegressionTest extends TestCase
         for ($i = 0; $i < 30; $i++) {
             $run = $h->runs->find($runId);
             self::assertNotNull($run);
-            if ($run->status === 'routing' && $h->chunks->forRun($runId) !== []) {
+            if ($run->status === 'running' && $h->chunks->forRun($runId) !== []) {
                 break;
             }
             $h->setup->step($run, new Budget($h->clock, $deadline));
         }
 
         $h->db->execute(
-            'CREATE TRIGGER IF NOT EXISTS audit_cut_chunks BEFORE INSERT ON check_chunks BEGIN SELECT RAISE(ABORT, \'cut\'); END',
+            'CREATE TRIGGER IF NOT EXISTS audit_cut_chunks BEFORE INSERT ON run_chunks BEGIN SELECT RAISE(ABORT, \'cut\'); END',
         );
 
         $run = $h->runs->find($runId);
@@ -100,8 +154,8 @@ final class AuditRegressionTest extends TestCase
 
         $stuck = $h->runs->find($runId);
         self::assertNotNull($stuck);
-        if ($stuck->status === 'routing' && $stuck->chunksTotal > 0 && $h->chunks->forRun($runId) === []) {
-            self::fail('setup run stuck in routing without chunks');
+        if ($stuck->status === 'running' && $stuck->chunksTotal > 0 && $h->chunks->forRun($runId) === []) {
+            self::fail('setup run stuck in running without chunks');
         }
 
         $routeId2 = RouteHarness::createDraft($h, GeoFactory::line(2500.0));
@@ -116,13 +170,13 @@ final class AuditRegressionTest extends TestCase
         $h = new JobHarness(fake: RouteHarness::fakeForLine(3000.0));
         $routeId = RouteHarness::activeRoute($h);
         $h->scheduler->enqueueManual($routeId, true);
-        $h->drain(budgetS: 120, maxSlices: 30);
+        $h->drain(budgetS: 300, maxSlices: 200);
         $run = $h->runs->lastFinishedCheck($routeId);
         self::assertNotNull($run);
         self::assertSame($run->chunksDone, (new RunRepository($h->db))->find($run->id)?->chunksDone);
         if ($run->flag('coverage_complete')) {
-            self::assertNotNull($run->geometry);
-            self::assertNotNull(Polyline::decode((string) $run->geometry));
+            self::assertNotNull($run->geometry());
+            self::assertNotNull(Polyline::decode((string) $run->geometry()));
         }
     }
 
@@ -138,8 +192,9 @@ final class AuditRegressionTest extends TestCase
             ['lat' => $loop[500]->lat, 'lon' => $loop[500]->lon],
             ['lat' => $loop[0]->lat, 'lon' => $loop[0]->lon],
         ]);
-        $set = $h->waypointSets->find($h->runs->find($runId)?->waypointSetId ?? 0);
-        self::assertNotNull($set);
+        $run = $h->runs->find($runId);
+        self::assertNotNull($run);
+        $set = $h->waypointSets->findForRun($runId);
         $positions = array_map(static fn ($w): float => $w->gpxPosM, $set->plan->waypoints);
         self::assertEqualsWithDelta(0.0, $positions[0], 1.0);
         self::assertGreaterThan(2000.0, $positions[1]);
@@ -168,15 +223,17 @@ final class AuditRegressionTest extends TestCase
         $h->scheduler->enqueueManual($routeId, true);
         $h->drain(budgetS: 120, maxSlices: 30);
         $findingId = (int) $h->db->fetchValue('SELECT id FROM findings WHERE route_id = ?', [$routeId]);
-        $deviationBefore = (int) $h->db->fetchValue('SELECT latest_deviation_id FROM findings WHERE id = ?', [$findingId]);
-        self::assertGreaterThan(0, $deviationBefore);
+        $geomBefore = $h->db->fetchValue('SELECT cur_geometry FROM findings WHERE id = ?', [$findingId]);
+        self::assertNotSame('', $geomBefore);
 
         $h->clock->advance('+31 minutes');
         $h->fake->setDataVersion(new DataVersion('fp-same', Time::parse('2027-01-16T00:00:00Z')));
         $h->scheduler->enqueueManual($routeId, true);
         $h->drain(budgetS: 120, maxSlices: 30);
-        $deviationAfter = (int) $h->db->fetchValue('SELECT latest_deviation_id FROM findings WHERE id = ?', [$findingId]);
-        self::assertSame($deviationBefore, $deviationAfter);
-        self::assertNotNull($h->db->fetchOne("SELECT id FROM finding_events WHERE finding_id = ? AND type = 'seen'", [$findingId]));
+        $row = $h->db->fetchOne('SELECT cur_geometry, last_seen_run_id FROM findings WHERE id = ?', [$findingId]);
+        self::assertSame($geomBefore, $row['cur_geometry'] ?? null);
+        $lastRun = $h->runs->lastFinishedCheck($routeId);
+        self::assertNotNull($lastRun);
+        self::assertSame((int) $lastRun->id, (int) ($row['last_seen_run_id'] ?? 0));
     }
 }

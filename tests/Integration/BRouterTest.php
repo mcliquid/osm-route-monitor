@@ -29,12 +29,17 @@ final class BRouterTest extends TestCase
 
     private function request(int $points = 2): RoutingRequest
     {
-        $list = [];
-        for ($i = 0; $i < $points; $i++) {
-            $list[] = new LatLon(39.5 + $i * 0.01, 2.6 + $i * 0.01);
+        $list = [
+            new LatLon(39.569678, 2.650224),
+            new LatLon(39.599549, 2.698175),
+        ];
+        if ($points > 2) {
+            for ($i = 2; $i < $points; $i++) {
+                $list[] = new LatLon(39.57 + $i * 0.01, 2.65 + $i * 0.01);
+            }
         }
 
-        return new RoutingRequest($list, 'fastbike');
+        return new RoutingRequest(array_slice($list, 0, $points), 'fastbike');
     }
 
     /** @return array<string,mixed> */
@@ -287,7 +292,7 @@ final class BRouterTest extends TestCase
             self::fail('RoutingException expected');
         } catch (RoutingException $e) {
             self::assertSame(ErrorClass::CIRCUIT_OPEN, $e->class);
-            self::assertSame(86400, $e->retryAfterSeconds);
+            self::assertTrue($h2->state->get('brouter')->manualBlock);
             self::assertSame(1, $h2->client->count());
         }
     }

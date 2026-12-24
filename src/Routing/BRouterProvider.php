@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Routing;
 
 use App\Geo\BoundingBox;
-use App\Geo\Haversine;
 use App\Net\CircuitOpen;
 use App\Net\HttpResponse;
 use App\Net\LimitReached;
@@ -163,14 +162,7 @@ final class BRouterProvider implements RoutingProvider
         if (count($result->geometry) < 2 || count($request->points) < 2) {
             throw new RoutingException('The response geometry is too short.', ErrorClass::INVALID_RESPONSE);
         }
-        $start = $request->points[0];
-        $end = $request->points[array_key_last($request->points)];
-        $geomStart = $result->geometry[0];
-        $geomEnd = $result->geometry[array_key_last($result->geometry)];
-        $max = 75_000.0;
-        if (Haversine::distance($geomStart, $start) > $max || Haversine::distance($geomEnd, $end) > $max) {
-            throw new RoutingException('The response geometry is not near the requested waypoints.', ErrorClass::INVALID_RESPONSE);
-        }
+        RoutingGeometryValidator::assertWaypointsOnRoute($request->points, $result);
     }
 
     /** @param list<string> $needles */
