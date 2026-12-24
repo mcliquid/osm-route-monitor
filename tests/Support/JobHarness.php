@@ -88,7 +88,10 @@ final class JobHarness
     public readonly WorkerLock $workerLock;
     public readonly JobRunner $runner;
 
-    /** @param array<string,mixed> $configExtra */
+    /**
+     * @param array<string,mixed> $configExtra
+     * @param int|null           $netMaxAttemptsForRouting simulates config before validation (Kernel caps with min(2, …))
+     */
     public function __construct(
         array $configExtra = [],
         ?FakeRoutingProvider $fake = null,
@@ -96,6 +99,7 @@ final class JobHarness
         ?string $sqlitePath = null,
         float $requestDurationS = 4.0,
         float $pauseS = 5.0,
+        ?int $netMaxAttemptsForRouting = null,
     ) {
         $root = dirname(__DIR__, 2);
         $this->tmp = new TempDir();
@@ -220,7 +224,10 @@ final class JobHarness
             new Backoff($policy->backoffBaseS, $policy->backoffMaxS, $this->random),
             $this->notifier,
             $logger,
-            $this->config->int('net.max_attempts'),
+            min(
+                \App\Job\RunLimits::MAX_CHUNK_ATTEMPTS,
+                $netMaxAttemptsForRouting ?? $this->config->int('net.max_attempts'),
+            ),
         );
 
         $planner = PlannerConfig::fromConfig($this->config);

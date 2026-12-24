@@ -28,6 +28,7 @@ use App\Http\Session;
 use App\Job\CheckFlow;
 use App\Job\JobRunner;
 use App\Ops\WorkerLock;
+use App\Job\RunLimits;
 use App\Job\RoutingStep;
 use App\Job\RunCompletion;
 use App\Job\RunGuards;
@@ -336,7 +337,7 @@ final class Kernel
             new Backoff($config->int('net.backoff_base_s'), $config->int('net.backoff_max_s'), $c->get(Random::class)),
             $c->get(Notifier::class),
             $c->get(Logger::class),
-            $config->int('net.max_attempts'),
+            min(RunLimits::MAX_CHUNK_ATTEMPTS, $config->int('net.max_attempts')),
         ));
         $c->set(RunCompletion::class, static fn (Container $c): RunCompletion => new RunCompletion(
             $c->get(Database::class),

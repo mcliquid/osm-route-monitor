@@ -129,6 +129,19 @@ final class SetupTest extends TestCase
         self::assertSame('failed', $h->runs->latestSetup($routeId)?->status);
     }
 
+    public function testConfiguredMaxAttemptsThreeCannotTriggerThirdRouterRequest(): void
+    {
+        $fake = RouteHarness::fakeForLine(3000.0);
+        $fake->addFailure(0.0, 3000.0, ErrorClass::NETWORK, 'down');
+        $h = new JobHarness(fake: $fake, netMaxAttemptsForRouting: 3);
+        $routeId = RouteHarness::createDraft($h);
+        $h->setup->start($routeId, 'auto');
+        $h->drain(budgetS: 300, maxSlices: 100);
+
+        self::assertLessThanOrEqual(2, count($fake->requests()), 'runtime cap must block a third BRouter request');
+        self::assertSame('setup_failed', $h->routes->find($routeId)?->status);
+    }
+
     /** T-SETUP-06 */
     public function testSecondSetupKeepsActiveReferenceUntilConfirmation(): void
     {

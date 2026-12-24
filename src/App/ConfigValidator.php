@@ -28,7 +28,7 @@ final class ConfigValidator
         'findings.reopen_window_days' => [0, 3650],
         'schedule.interval_days_default' => [2, 60],
         'schedule.jitter_max_minutes' => [0, 1440],
-        'net.max_attempts' => [1, 10],
+        'net.max_attempts' => [1, 2],
         'net.backoff_base_s' => [1, 86400],
         'net.backoff_max_s' => [1, 604800],
         'net.circuit_failures' => [1, 100],
