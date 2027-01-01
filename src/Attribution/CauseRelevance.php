@@ -23,7 +23,7 @@ final class CauseRelevance
   /**
      * @param array{added:array<string,string>,removed:array<string,string>,changed:array<string,array{0:string,1:string}>} $diff
      */
-    public static function tier(OsmChange $change, array $diff, bool $geometryChanged): string
+    public static function tier(OsmChange $change, array $diff, bool $geometryChanged, bool $membersChanged = false): string
     {
         if ($change->action === 'delete' && $change->visible && isset($change->oldTags['highway'])) {
             return self::UNLIKELY;
@@ -34,8 +34,12 @@ final class CauseRelevance
         if ($change->action === 'delete' && !$change->visible) {
             return self::LIKELY;
         }
-        if (isset($change->newTags['barrier']) || isset($change->oldTags['barrier'])
-            || ($change->type === 'relation' && (($change->newTags['type'] ?? $change->oldTags['type'] ?? '') === 'restriction'))) {
+        $isRestriction = $change->type === 'relation'
+            && (($change->newTags['type'] ?? $change->oldTags['type'] ?? '') === 'restriction');
+        if ($membersChanged && $isRestriction) {
+            return self::LIKELY;
+        }
+        if (isset($change->newTags['barrier']) || isset($change->oldTags['barrier']) || $isRestriction) {
             return self::LIKELY;
         }
 

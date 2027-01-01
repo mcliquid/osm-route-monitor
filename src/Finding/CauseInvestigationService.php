@@ -66,14 +66,9 @@ final class CauseInvestigationService
         if (CauseResult::isCurrent($stored, $scopeKey)) {
             return 'cached';
         }
-        if ($stored !== null && ($stored['status'] ?? '') === CauseResult::STATUS_RUNNING
-            && ($stored['scope_key'] ?? '') !== $scopeKey) {
-            return 'busy';
-        }
-
         $now = Time::iso($this->clock->now());
         if (!$this->findings->claimCauseInvestigation($findingId, $scopeKey, $now)
-            && !CauseResult::canResumeRunning($stored, $scopeKey)) {
+            && !CauseResult::canResumeRunning($stored)) {
             return 'busy';
         }
 

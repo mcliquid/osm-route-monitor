@@ -17,7 +17,7 @@ final class UsageLimiter
 {
     private const HARD_CAP = [
         'overpass' => 5,
-        'osm_api' => 20,
+        'osm_api' => 5,
     ];
 
     /** @param array<string,int> $limits requests per UTC day per usage key */

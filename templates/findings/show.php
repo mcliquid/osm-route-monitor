@@ -111,6 +111,9 @@ $lineLabel = static function (string $line): string {
                         } ?>
                         <p>Nachgewiesen: <?= e((string) ($chg['key'] ?? '')) ?>: <?= e((string) ($chg['before'] ?? '(nicht gesetzt)')) ?> → <?= e((string) ($chg['after'] ?? '(entfernt)')) ?></p>
                     <?php endforeach; ?>
+                    <?php if (!empty($item['member_change']) && ($item['tag_changes'] ?? []) === []): ?>
+                        <p>Nachgewiesen: Relationsmitglieder geändert</p>
+                    <?php endif; ?>
                     <?php if (($item['geometry'] ?? '') !== 'unchanged'): ?>
                         <p>Geometrie: <?= e((string) ($item['geometry'] ?? '')) ?></p>
                     <?php endif; ?>
@@ -123,7 +126,9 @@ $lineLabel = static function (string $line): string {
                             <?php if (!empty($item['comment'])): ?> · „<?= e((string) $item['comment']) ?>“<?php endif; ?>
                         </p>
                     <?php elseif (!empty($item['changeset_unclear'])): ?>
-                        <p class="muted">Changeset unbekannt (siehe Objekthistorie).</p>
+                        <p class="muted"><?= e(!empty($item['version_gap'])
+                            ? \App\Attribution\CauseAnalyzer::VERSION_GAP_NOTE
+                            : 'Changeset unbekannt (siehe Objekthistorie).') ?></p>
                     <?php endif; ?>
                     <p class="link-row">
                         <a href="<?= e(LinkBuilder::object($type, $oid)) ?>" rel="noopener noreferrer">OSM</a>

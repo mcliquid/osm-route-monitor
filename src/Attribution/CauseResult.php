@@ -45,11 +45,9 @@ final class CauseResult
     /**
      * @param array<string,mixed>|null $decoded
      */
-    public static function canResumeRunning(?array $decoded, string $scopeKey): bool
+    public static function canResumeRunning(?array $decoded): bool
     {
-        return $decoded !== null
-            && ($decoded['scope_key'] ?? '') === $scopeKey
-            && ($decoded['status'] ?? '') === self::STATUS_RUNNING;
+        return $decoded !== null && ($decoded['status'] ?? '') === self::STATUS_RUNNING;
     }
 
     /**

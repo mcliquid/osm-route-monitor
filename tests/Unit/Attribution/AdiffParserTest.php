@@ -50,4 +50,10 @@ XML;
         $this->expectException(\App\Support\ValidationException::class);
         AdiffParser::parse('<!DOCTYPE osm><osm></osm>');
     }
+
+    public function testWayOutsideActionIsRejectedByEnvelope(): void
+    {
+        $this->expectException(\App\Support\ValidationException::class);
+        AdiffParser::assertValidEnvelope('<?xml version="1.0"?><osm version="0.6"><way id="1" version="1"/></osm>');
+    }
 }

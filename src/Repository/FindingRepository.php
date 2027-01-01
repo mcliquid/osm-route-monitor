@@ -144,10 +144,10 @@ final class FindingRepository
             "UPDATE findings SET cause = ? WHERE id = ? AND (
                 cause IS NULL OR cause = '' OR
                 json_extract(cause, '$.scope_key') <> ? OR
-                (json_extract(cause, '$.status') = 'running' AND json_extract(cause, '$.scope_key') = ?) OR
+                json_extract(cause, '$.status') = 'running' OR
                 json_extract(cause, '$.status') NOT IN ('ok','empty','running')
             )",
-            [$running, $id, $scopeKey, $scopeKey],
+            [$running, $id, $scopeKey],
         ) > 0;
     }
 

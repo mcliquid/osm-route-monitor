@@ -17,7 +17,8 @@ final class OsmChange
      * @param array<string,string> $newTags
      * @param list<LatLon> $oldGeometry
      * @param list<LatLon> $newGeometry
-     * @param list<array{type:string,id:int,role:string}> $members
+     * @param list<array{type:string,id:int,role:string}> $oldMembers
+     * @param list<array{type:string,id:int,role:string}> $newMembers
      * @param list<int> $oldNdIds node ids referenced by the way (from <nd ref="…">)
      * @param list<int> $newNdIds
      */
@@ -34,7 +35,8 @@ final class OsmChange
         public readonly array $newTags,
         public readonly array $oldGeometry,
         public readonly array $newGeometry,
-        public readonly array $members = [],
+        public readonly array $oldMembers = [],
+        public readonly array $newMembers = [],
         public readonly bool $visible = true,
         public readonly array $oldNdIds = [],
         public readonly array $newNdIds = [],

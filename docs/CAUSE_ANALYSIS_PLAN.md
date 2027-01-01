@@ -13,7 +13,7 @@ Live-Abfragen liefen nur in öffentlichen Testgebieten (Palma und fünf Orte aus
 
 ## 1. Executive Summary
 
-**Empfehlung: ein Knopf „Ursache untersuchen“ auf der Meldungsseite.** Er fragt einmal Overpass ab: Was hat sich zwischen der letzten Prüfung ohne diese Abweichung und ihrer Entdeckung an Wegen, Barrieren und Abbiegeverboten *auf der alten und der neuen Linie* geändert? Dazu kommen die Changeset-Daten der OSM-API. Das sind **2 bis 5 Anfragen je Analyse**, keine davon an BRouter.
+**Empfehlung: ein Knopf „Ursache untersuchen“ auf der Meldungsseite.** Er fragt einmal Overpass ab: Was hat sich zwischen der letzten Prüfung ohne diese Abweichung und ihrer Entdeckung an Wegen, Barrieren und Abbiegeverboten *auf der alten und der neuen Linie* geändert? Dazu kommt **höchstens ein** gebündelter OSM-API-Aufruf für Changeset-Metadaten. **Zwei externe Sendeversuche je Analyse**, keine davon an BRouter. Es gibt **keine** automatischen OSM-Objekthistorienabrufe; bei Versionssprüngen verweist die Oberfläche auf die Objekthistorie.
 
 - **BRouter liefert keine OSM-IDs.** Die Objekte müssen räumlich gefunden werden.
 - **Ein schmaler Korridor genügt, ein Rechteck nicht.** Kippt das Routing bei gleichem Profil und gleicher Engine, wurde die alte Linie teurer oder die neue billiger. Die Änderung liegt daher auf einer der beiden Linien. Ausnahmen stehen in §3.4.
@@ -204,7 +204,7 @@ Was hier besser geht: RouteQA2 listet in Bad Königshofen 16 Changesets. Für di
 
 **Nutzungsregeln:**
 
-- Die OSM-API ist laut OSMF „not for read-only purposes or projects“; eine Sperre ist ohne Vorwarnung möglich [Doku]. Overpass wird dort als Alternative zum Lesen genannt. Der Plan holt deshalb alles Wesentliche über Overpass und nutzt die OSM-API nur für das, was dort fehlt: Kommentare und einzelne Historien.
+- Die OSM-API ist laut OSMF „not for read-only purposes or projects“; eine Sperre ist ohne Vorwarnung möglich [Doku]. Overpass wird dort als Alternative zum Lesen genannt. Der Plan holt deshalb alles Wesentliche über Overpass und nutzt die OSM-API nur für Changeset-Kommentare (ein gebündelter Aufruf).
 - Beide verlangen maßvolle Nutzung; die OSM-API zusätzlich eine gültige Kennung. `PoliteHttp` setzt sie bereits.
 - Der Overpass-Server meldete sich als `overpass-rust v0.5.0`. Das ist eine andere Software als die klassische; ihr Verhalten kann sich ändern.
 
@@ -219,7 +219,7 @@ Quellen: [RouteQA2](https://osm.zz.de/routeqa2/) · [Overpass: Nutzung](https://
 | Zuverlässigkeit | mäßig; große Changesets fehlen nie, verdecken aber alles | gut; Lücken in §3.4 | gut, aber ohne BRouter-Kosten auch kein Beweis |
 | Fehlzuordnungen | häufig | selten, als „möglich“ gekennzeichnet | selten |
 | Neuer Code | ca. 200 Zeilen | **ca. 500 Zeilen** | über 1.500 Zeilen |
-| Anfragen je Analyse | 1 | **2–5** | 2 große, dazu Historien |
+| Anfragen je Analyse | 1 | **2** (1 Overpass + 1 OSM-API) | 2 große, dazu Historien |
 | Hosting | unkritisch | unkritisch: unter 1 MB je Antwort | Speicher und Laufzeit kritisch |
 | Speicher je Analyse | ca. 5 KB | höchstens etwa 30 KB [Annahme] | mehrere MB |
 | Wartung | gering | gering bis mittel | hoch |
@@ -295,9 +295,8 @@ Knopf (POST, CSRF, Login)
       1. Fenster T1/T2 aus runs, Korridor aus findings          keine Anfrage
       2. Overpass adiff (Wege, Punkte, Barrieren, Verbote)      1 Anfrage
       3. Parsen, Tags vergleichen, Linie und Stufe bestimmen     keine Anfrage
-      4. Historie für höchstens 3 Objekte mit Versionssprung > 1 0–3 Anfragen
-      5. Changeset-Daten gesammelt                               1 Anfrage
-      6. Ergebnis als JSON in findings.cause speichern
+      4. Changeset-Metadaten gesammelt (optional)                  0–1 Anfrage
+      5. Ergebnis als JSON in findings.cause speichern
   └► Umleitung auf die Meldung
 ```
 

@@ -52,7 +52,10 @@ final class OsmApiReader
             throw new NetworkException('OSM API HTTP ' . $response->status);
         }
         $data = json_decode($response->body, true);
-            $items = is_array($data) ? ($data['changesets'] ?? []) : [];
+        if (!is_array($data)) {
+            return [];
+        }
+            $items = is_array($data['changesets'] ?? null) ? $data['changesets'] : [];
             if (!is_array($items)) {
                 continue;
             }
@@ -71,82 +74,6 @@ final class OsmApiReader
                     'created_at' => isset($cs['created_at']) && is_scalar($cs['created_at']) ? (string) $cs['created_at'] : null,
                 ];
             }
-        }
-
-        return $out;
-    }
-
-    /**
-     * @return list<array{version:int,changeset:int,tags:array<string,string>,timestamp:?string}>
-     * @throws BudgetExceeded
-     * @throws CircuitOpen
-     * @throws LimitReached
-     * @throws NetworkException
-     */
-    public function objectHistory(string $type, int $id): array
-    {
-        if (!in_array($type, ['node', 'way', 'relation'], true) || $id <= 0) {
-            return [];
-        }
-        $url = rtrim($this->baseUrl, '/') . '/api/0.6/' . $type . '/' . $id . '/history';
-        $response = $this->http->request(
-            NetPolicy::OSM_API,
-            'osm_api',
-            'GET',
-            $url,
-            ['Referer' => $this->referer],
-            null,
-            5,
-        );
-        if ($response->status !== 200) {
-            throw new NetworkException('OSM API HTTP ' . $response->status);
-        }
-
-        return self::parseHistoryXml($response->body, $type);
-    }
-
-    /**
-     * @return list<array{version:int,changeset:int,tags:array<string,string>,timestamp:?string}>
-     */
-    private static function parseHistoryXml(string $xml, string $type): array
-    {
-        if (preg_match('/<!DOCTYPE/i', $xml) === 1) {
-            return [];
-        }
-        $reader = new \XMLReader();
-        if (!$reader->XML($xml, 'UTF-8', LIBXML_NONET | LIBXML_COMPACT)) {
-            return [];
-        }
-        $out = [];
-        try {
-            while ($reader->read()) {
-                if ($reader->nodeType !== \XMLReader::ELEMENT || $reader->localName !== $type) {
-                    continue;
-                }
-                $version = (int) $reader->getAttribute('version');
-                $changeset = (int) $reader->getAttribute('changeset');
-                $timestamp = $reader->getAttribute('timestamp') ?: null;
-                $node = $reader->expand();
-                $tags = [];
-                if ($node instanceof \DOMNode) {
-                    foreach ($node->childNodes as $child) {
-                        if ($child instanceof \DOMElement && $child->localName === 'tag') {
-                            $k = $child->getAttribute('k');
-                            if ($k !== '') {
-                                $tags[$k] = $child->getAttribute('v');
-                            }
-                        }
-                    }
-                }
-                $out[] = [
-                    'version' => $version,
-                    'changeset' => $changeset,
-                    'tags' => $tags,
-                    'timestamp' => $timestamp,
-                ];
-            }
-        } finally {
-            $reader->close();
         }
 
         return $out;

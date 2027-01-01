@@ -8,7 +8,6 @@ use App\Geo\LatLon;
 use App\Geo\Polyline;
 use App\Geo\Projection;
 use App\Geo\SegmentIndex;
-use App\Geo\Track;
 use App\Repository\FindingRecord;
 use App\Repository\ReferenceRecord;
 use App\Repository\ReferenceRepository;
@@ -20,19 +19,16 @@ use App\Net\LimitReached;
 use App\Net\NetworkException;
 use App\Support\ValidationException;
 
-/**
- * Turns an Overpass adiff into ranked cause items; performs at most $maxHistoryFetches OSM history calls
- * and one batched changeset call via OsmApiReader.
- */
+/** Turns one Overpass adiff into ranked cause items and at most one batched OSM changeset metadata call. */
 final class CauseAnalyzer
 {
     private const BROUTER_LAG_DAYS = 9;
     private const CORRIDOR_M = 25.0;
+    public const VERSION_GAP_NOTE = 'Mehrere Objektversionen im Analysezeitraum. Changeset-Zuordnung nicht eindeutig. Objekthistorie ansehen.';
 
     public function __construct(
         private readonly RunRepository $runs,
         private readonly ReferenceRepository $references,
-        private readonly int $maxHistoryFetches = 3,
         private readonly int $maxItems = 20,
     ) {
     }
@@ -111,8 +107,6 @@ final class CauseAnalyzer
         }
 
         $context = self::lineContext($finding->refGeometry, $finding->curGeometry);
-        $historyBudget = $this->maxHistoryFetches;
-        $osmCalls = 0;
         $items = [];
         $unlikely = 0;
         $changesetIds = [];
@@ -120,13 +114,15 @@ final class CauseAnalyzer
         foreach ($changes as $change) {
             $diff = CauseTagDiff::diff($change->oldTags, $change->newTags);
             $geomChanged = self::geometryChanged($change);
+            $membersChanged = self::membersChanged($change);
             if ($change->action === 'delete' && $change->visible) {
                 continue;
             }
-            if (CauseTagDiff::isEmpty($diff) && !$geomChanged && $change->action !== 'create' && $change->action !== 'delete') {
+            if (CauseTagDiff::isEmpty($diff) && !$geomChanged && !$membersChanged
+                && $change->action !== 'create' && $change->action !== 'delete') {
                 continue;
             }
-            $tier = CauseRelevance::tier($change, $diff, $geomChanged);
+            $tier = CauseRelevance::tier($change, $diff, $geomChanged, $membersChanged);
             if ($tier === CauseRelevance::UNLIKELY) {
                 $unlikely++;
                 continue;
@@ -142,31 +138,11 @@ final class CauseAnalyzer
             }
 
             [$changesetId, $unclear] = self::attributedChangeset($change, $nodeMods, $geomChanged);
-            if ($change->oldVersion !== null && $change->newVersion !== null && $change->newVersion - $change->oldVersion > 1) {
-                if ($historyBudget <= 0 || $osmCalls >= 4) {
-                    $changesetId = null;
-                    $unclear = true;
-                    $window['notes'][] = 'Objekthistorie-Limit erreicht; Changeset-Zuordnung teils unklar.';
-                } else {
-                    try {
-                        $history = $osm->objectHistory($change->type, $change->id);
-                        $osmCalls++;
-                        $historyBudget--;
-                        $tagged = self::tagChangesFromHistory($history, $change->oldVersion, $change->newVersion, $diff);
-                        $diff = $tagged['diff'];
-                        if ($tagged['unclear']) {
-                            $changesetId = null;
-                            $unclear = true;
-                        } else {
-                            $changesetId = $tagged['changeset'];
-                            $unclear = false;
-                        }
-                    } catch (BudgetExceeded | CircuitOpen | LimitReached | NetworkException) {
-                        $changesetId = null;
-                        $unclear = true;
-                        $window['notes'][] = 'Objekthistorie nicht verfügbar; Changeset-Zuordnung unklar.';
-                    }
-                }
+            $versionGap = $change->oldVersion !== null && $change->newVersion !== null
+                && $change->newVersion - $change->oldVersion > 1;
+            if ($versionGap) {
+                $changesetId = null;
+                $unclear = true;
             }
 
             if ($changesetId !== null) {
@@ -180,10 +156,12 @@ final class CauseAnalyzer
                 'action' => self::displayAction($change),
                 'line' => $line,
                 'tag_changes' => self::formatTagChanges($diff),
+                'member_change' => $membersChanged,
                 'geometry' => self::geometryLabel($change, $geomChanged),
                 'changeset_id' => $changesetId,
                 'changeset_unclear' => $unclear,
-                'rule' => self::ruleText($change, $diff, $geomChanged, $line, $isRestriction),
+                'version_gap' => $versionGap,
+                'rule' => self::ruleText($change, $diff, $geomChanged, $line, $isRestriction, $membersChanged),
                 'old_geometry' => $change->encodedOldGeometry(),
                 'new_geometry' => $change->encodedNewGeometry(),
             ];
@@ -204,10 +182,12 @@ final class CauseAnalyzer
         });
 
         $meta = [];
-        if ($osmCalls < 4 && $changesetIds !== []) {
+        if ($changesetIds !== []) {
             try {
                 $meta = $osm->changesets(array_map('intval', array_keys($changesetIds)));
-                $osmCalls++;
+                if ($meta === []) {
+                    $window['notes'][] = 'Changeset-Metadaten nicht verfügbar; bekannte Changeset-IDs bleiben sichtbar.';
+                }
             } catch (BudgetExceeded | CircuitOpen | LimitReached | NetworkException) {
                 $window['notes'][] = 'Changeset-Metadaten nicht verfügbar; bekannte Changeset-IDs bleiben sichtbar.';
             }
@@ -297,85 +277,28 @@ final class CauseAnalyzer
 
     private static function isSuitablePriorRun(RunRecord $run): bool
     {
-        if (($run->summary['partial'] ?? false) === true) {
+        if ($run->summary === []) {
             return false;
         }
-        if (($run->summary['coverage_complete'] ?? true) === false) {
+        if (($run->summary['partial'] ?? false) === true) {
             return false;
         }
         if ($run->outcome === 'partial') {
             return false;
         }
+        $cc = $run->summary['coverage_complete'] ?? null;
 
-        return true;
+        return $cc === true || $cc === 1 || $cc === 'true';
     }
 
-    /**
-     * @param list<array{version:int,changeset:int,tags:array<string,string>,timestamp:?string}> $history
-     * @param array{added:array<string,string>,removed:array<string,string>,changed:array<string,array{0:string,1:string}>} $diff
-     * @return array{diff:array{added:array<string,string>,removed:array<string,string>,changed:array<string,array{0:string,1:string}>},changeset:?int,unclear:bool}
-     */
-    private static function tagChangesFromHistory(array $history, int $fromV, int $toV, array $diff): array
+    private static function membersChanged(OsmChange $change): bool
     {
-        $byVersion = [];
-        foreach ($history as $row) {
-            $byVersion[$row['version']] = $row;
-        }
-        if (!isset($byVersion[$fromV], $byVersion[$toV])) {
-            return ['diff' => $diff, 'changeset' => null, 'unclear' => true];
-        }
-        $rebuilt = CauseTagDiff::diff($byVersion[$fromV]['tags'], $byVersion[$toV]['tags']);
-        if (CauseTagDiff::isEmpty($rebuilt)) {
-            return ['diff' => $diff, 'changeset' => null, 'unclear' => true];
-        }
-        $diff = $rebuilt;
-        $changesets = [];
-        foreach (self::tagKeys($rebuilt) as $key) {
-            $before = $byVersion[$fromV]['tags'][$key] ?? null;
-            if (isset($rebuilt['removed'][$key])) {
-                $after = null;
-            } elseif (isset($rebuilt['added'][$key])) {
-                $after = $rebuilt['added'][$key];
-            } elseif (isset($rebuilt['changed'][$key])) {
-                $after = $rebuilt['changed'][$key][1];
-            } else {
-                return ['diff' => $diff, 'changeset' => null, 'unclear' => true];
-            }
-            $found = null;
-            for ($v = $fromV + 1; $v <= $toV; $v++) {
-                if (!isset($byVersion[$v], $byVersion[$v - 1])) {
-                    return ['diff' => $diff, 'changeset' => null, 'unclear' => true];
-                }
-                $prev = $byVersion[$v - 1]['tags'][$key] ?? null;
-                $cur = $byVersion[$v]['tags'][$key] ?? null;
-                if ($prev === $before && $cur === $after) {
-                    $found = $byVersion[$v]['changeset'] ?? null;
-                    break;
-                }
-            }
-            if ($found === null) {
-                return ['diff' => $diff, 'changeset' => null, 'unclear' => true];
-            }
-            $changesets[$found] = true;
-        }
-        if (count($changesets) !== 1) {
-            return ['diff' => $diff, 'changeset' => null, 'unclear' => true];
+        if ($change->oldMembers === [] && $change->newMembers === []) {
+            return false;
         }
 
-        return ['diff' => $diff, 'changeset' => (int) array_key_first($changesets), 'unclear' => false];
-    }
-
-    /**
-     * @param array{added:array<string,string>,removed:array<string,string>,changed:array<string,array{0:string,1:string}>} $diff
-     * @return list<string>
-     */
-    private static function tagKeys(array $diff): array
-    {
-        return array_values(array_unique([
-            ...array_keys($diff['changed']),
-            ...array_keys($diff['added']),
-            ...array_keys($diff['removed']),
-        ]));
+        return json_encode($change->oldMembers, JSON_THROW_ON_ERROR)
+            !== json_encode($change->newMembers, JSON_THROW_ON_ERROR);
     }
 
     /**
@@ -503,10 +426,19 @@ final class CauseAnalyzer
     /**
      * @param array{added:array<string,string>,removed:array<string,string>,changed:array<string,array{0:string,1:string}>} $diff
      */
-    private static function ruleText(OsmChange $change, array $diff, bool $geomChanged, string $line, bool $isRestriction): string
-    {
+    private static function ruleText(
+        OsmChange $change,
+        array $diff,
+        bool $geomChanged,
+        string $line,
+        bool $isRestriction,
+        bool $membersChanged,
+    ): string {
         if ($isRestriction && $line === 'unknown') {
             return 'Abbiegebeschränkung geändert (Streckenseite nicht nachgewiesen)';
+        }
+        if ($membersChanged && $isRestriction) {
+            return 'Abbiegebeschränkung: Relationsmitglieder geändert';
         }
         $where = match ($line) {
             'ref' => ' auf der bisherigen Strecke',

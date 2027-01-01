@@ -130,7 +130,7 @@ return [
     'limits' => [
         'brouter_per_day' => 150,
         'overpass_per_day' => 5,
-        'osm_api_per_day' => 20,
+        'osm_api_per_day' => 5,
         'mail_per_day' => 10,
     ],
 

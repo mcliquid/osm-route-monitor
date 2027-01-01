@@ -64,11 +64,32 @@ final class AdiffParser
         if (!str_contains($body, '<osm') || !str_contains($body, '</osm>')) {
             throw new ValidationException('Overpass-Antwort ist unvollständig (kein vollständiges osm-Element).');
         }
+        self::scanOsmEnvelope($body);
+    }
+
+    private static function scanOsmEnvelope(string $body): void
+    {
         $reader = new XMLReader();
         if (!$reader->XML($body, 'UTF-8', LIBXML_NONET | LIBXML_COMPACT)) {
             throw new ValidationException('Overpass-Antwort ist kein gültiges XML.');
         }
-        $reader->close();
+        $allowedTop = ['meta' => true, 'note' => true, 'bounds' => true, 'action' => true];
+        try {
+            while ($reader->read()) {
+                if ($reader->nodeType !== XMLReader::ELEMENT || $reader->depth !== 1) {
+                    continue;
+                }
+                $name = $reader->localName;
+                if (in_array($name, ['way', 'node', 'relation'], true)) {
+                    throw new ValidationException('Overpass-Antwort enthält ein Objekt außerhalb einer action.');
+                }
+                if (!isset($allowedTop[$name])) {
+                    throw new ValidationException('Overpass-Antwort enthält ein unerwartetes Element: ' . $name);
+                }
+            }
+        } finally {
+            $reader->close();
+        }
     }
 
     private static function fromAction(string $action, \DOMNode $node): OsmChange
@@ -127,7 +148,8 @@ final class AdiffParser
             $new['tags'] ?? [],
             $old['geometry'] ?? [],
             $new['geometry'] ?? [],
-            $new['members'] ?? $old['members'] ?? [],
+            $old['members'] ?? [],
+            $new['members'] ?? [],
             $visible,
             $old['nd_ids'] ?? [],
             $new['nd_ids'] ?? [],
