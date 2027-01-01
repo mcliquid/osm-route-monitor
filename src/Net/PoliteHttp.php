@@ -74,6 +74,7 @@ final class PoliteHttp
         $this->limiter->assertAllowed($usageKey);
         $this->breaker->assertClosed($provider);
         $this->pause($provider);
+        $this->assertWithinDeadline();
 
         $timeoutS = $this->cappedTimeout($timeoutS);
         // curl negotiates and decodes gzip itself (CURLOPT_ENCODING), so no manual Accept-Encoding header is needed.
@@ -155,6 +156,17 @@ final class PoliteHttp
         $this->sleeper->sleep($waitS);
         if ($this->deadline !== null && Time::epochSeconds($this->clock->now()) >= Time::epochSeconds($this->deadline)) {
             throw new BudgetExceeded('Time budget exhausted after provider pause.');
+        }
+    }
+
+    /** @throws BudgetExceeded */
+    private function assertWithinDeadline(): void
+    {
+        if ($this->deadline === null) {
+            return;
+        }
+        if (Time::epochSeconds($this->clock->now()) >= Time::epochSeconds($this->deadline)) {
+            throw new BudgetExceeded('Time budget exhausted before HTTP request.');
         }
     }
 

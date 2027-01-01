@@ -6,6 +6,7 @@ namespace App\Tests\Integration;
 
 use App\Attribution\CauseResult;
 use App\Db\Database;
+use App\Net\HttpResponse;
 use App\Db\Migrator;
 use App\Geo\LatLon;
 use App\Geo\Polyline;
@@ -218,6 +219,37 @@ XML;
         $cause = $this->causeJson($app, $id);
         self::assertSame(CauseResult::STATUS_EMPTY, $cause['status'] ?? '');
         self::assertNotSame('old-scope', $cause['scope_key'] ?? '');
+    }
+
+    /**
+     * @return array<string, array{0: int}>
+     */
+    public static function analysisBudgetDeadlineSeconds(): array
+    {
+        return ['boundary second 45' => [45], 'second 46' => [46]];
+    }
+
+    /** @dataProvider analysisBudgetDeadlineSeconds */
+    public function testLateOverpassWithinAnalysisBudgetSkipsOsmOnPost(int $elapsedS): void
+    {
+        $app = new TestApp(configExtra: [
+            'net' => ['pause_s' => ['brouter' => 5, 'overpass' => 0, 'osm_api' => 0]],
+        ]);
+        $app->login();
+        $id = $this->seedFinding($app, ['coverage_complete' => true], $this->lineGeom(), $this->lineGeom());
+        $xml = file_get_contents(dirname(__DIR__) . '/fixtures/overpass/adiff_modify_access.xml');
+        self::assertIsString($xml);
+        $app->httpClient->push(static function (string $method, string $url) use ($app, $xml, $elapsedS): HttpResponse {
+            $app->clock->advance('+' . $elapsedS . ' seconds');
+
+            return new HttpResponse(200, [], $xml);
+        });
+        $response = $app->postWithCsrf('/findings/' . $id . '/cause', []);
+        self::assertSame(303, $response->status);
+        self::assertSame(1, $app->httpClient->count());
+        $cause = $this->causeJson($app, $id);
+        self::assertSame(CauseResult::STATUS_OK, $cause['status'] ?? '');
+        self::assertNotEmpty($cause['items']);
     }
 
     public function testOverpassFailureUsesOnlyOneExternalAttempt(): void
