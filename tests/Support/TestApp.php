@@ -44,7 +44,7 @@ final class TestApp
      * @param array<string,mixed> $configExtra
      * @param array<class-string, \Closure> $serviceOverrides extra container factories (HttpClient, Sleeper, …)
      */
-    public function __construct(array $configExtra = [], array $serviceOverrides = [])
+    public function __construct(array $configExtra = [], array $serviceOverrides = [], ?string $sqlitePath = null)
     {
         $root = dirname(__DIR__, 2);
         $this->tmp = new TempDir();
@@ -52,7 +52,7 @@ final class TestApp
 
         $this->clock = new FrozenClock('2027-01-15T12:00:00Z');
         $random = new SeededRandom(42);
-        $this->db = Database::memory();
+        $this->db = $sqlitePath === null ? Database::memory() : Database::open($sqlitePath);
         $this->session = Session::inMemory($this->clock, $random, $config->int('auth.session_idle_s'));
         $this->httpClient = new FakeHttpClient();
         $this->sleeper = new FakeSleeper($this->clock);

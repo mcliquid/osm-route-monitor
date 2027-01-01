@@ -9,13 +9,10 @@ declare(strict_types=1);
  */
 
 $filters = [
-    '' => 'Offen / in Bearbeitung',
+    '' => 'Offen / ignoriert',
     'open' => 'offen',
-    'accepted' => 'akzeptiert',
     'ignored' => 'ignoriert',
-    'osm_error' => 'OSM-Fehler',
     'resolved' => 'behoben',
-    'superseded' => 'abgelöst',
 ];
 ?>
 <section class="card">

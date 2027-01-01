@@ -63,7 +63,6 @@ final class FindingController
             'finding' => $finding,
             'route' => $route,
             'externalLinks' => self::externalLinks($finding, $route),
-            'events' => [],
             'actions' => FindingStateMachine::actionsFor($finding->state),
         ]));
     }

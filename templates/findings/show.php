@@ -5,9 +5,7 @@ declare(strict_types=1);
 /**
  * @var \App\Repository\FindingRecord $finding
  * @var ?\App\Repository\RouteRecord $route
- * @var ?\App\Repository\DeviationRecord $deviation
  * @var list<array{label:string,url:string}> $externalLinks
- * @var list<\App\Repository\FindingEventRecord> $events
  * @var list<string> $actions
  * @var string $csrfToken
  * @var \App\Support\Format $fmt
@@ -28,17 +26,11 @@ $id = $finding->id;
     <dl class="facts">
         <dt>Art</dt><dd><?= e($fmt->findingKind($finding->kind)) ?></dd>
         <dt>Schweregrad</dt><dd><?= e($fmt->findingSeverity($finding->severity)) ?></dd>
-        <dt>Mögliche Ursache</dt><dd><?= e($fmt->likelyCause($finding->likelyCause)) ?></dd>
         <dt>Bereich</dt><dd><?= e($fmt->km($finding->refFromM)) ?>–<?= e($fmt->km($finding->refToM)) ?></dd>
-        <?php if ($deviation !== null): ?>
-            <dt>Δ Länge</dt><dd><?= e(number_format($deviation->deltaLengthM, 0, ',', '.')) ?> m</dd>
-            <dt>Max. Abstand</dt><dd><?= e(number_format($deviation->maxDistanceM, 0, ',', '.')) ?> m</dd>
-        <?php endif; ?>
+        <dt>Δ Länge</dt><dd><?= e(number_format($finding->deltaLengthM, 0, ',', '.')) ?> m</dd>
+        <dt>Max. Abstand</dt><dd><?= e(number_format($finding->maxDistanceM, 0, ',', '.')) ?> m</dd>
         <dt>Erkannt</dt><dd><?= e($fmt->dateTime($finding->createdAt)) ?></dd>
         <dt>Zuletzt gesehen</dt><dd><?= e($fmt->dateTime($finding->updatedAt)) ?></dd>
-        <?php if ($finding->ignoreUntil !== null): ?>
-            <dt>Ignorieren bis</dt><dd><?= e($fmt->dateTime($finding->ignoreUntil)) ?></dd>
-        <?php endif; ?>
     </dl>
 </section>
 
@@ -74,35 +66,8 @@ $id = $finding->id;
                 <h3><?= e(FindingStateMachine::actionLabel($action)) ?></h3>
                 <label for="note-<?= e($action) ?>">Notiz (optional)</label>
                 <textarea id="note-<?= e($action) ?>" name="note" rows="2" maxlength="2000"></textarea>
-                <?php if ($action === 'ignore'): ?>
-                    <label for="ignore_until">Ignorieren bis (Datum, UTC)</label>
-                    <input type="date" id="ignore_until" name="ignore_until">
-                <?php endif; ?>
                 <div class="button-row"><button type="submit"><?= e(FindingStateMachine::actionLabel($action)) ?></button></div>
             </form>
         <?php endforeach; ?>
-    <?php endif; ?>
-</section>
-
-<section class="card section-gap">
-    <h2>Historie</h2>
-    <?php if ($events === []): ?>
-        <p class="muted">Keine Ereignisse.</p>
-    <?php else: ?>
-        <ol class="plain-list history-list">
-            <?php foreach ($events as $event): ?>
-                <li>
-                    <strong><?= e($fmt->dateTime($event->at)) ?></strong>
-                    – <?= e($event->type) ?>
-                    <?php if ($event->fromState !== null || $event->toState !== null): ?>
-                        (<?= e($event->fromState ?? '–') ?> → <?= e($event->toState ?? '–') ?>)
-                    <?php endif; ?>
-                    <span class="muted"><?= e($event->actor) ?></span>
-                    <?php if ($event->note !== ''): ?>
-                        <div><?= e($event->note) ?></div>
-                    <?php endif; ?>
-                </li>
-            <?php endforeach; ?>
-            </ol>
     <?php endif; ?>
 </section>
