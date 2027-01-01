@@ -237,6 +237,16 @@ final class NetTest extends TestCase
         self::assertSame($h->clock->now()->getTimestamp() + 86400, $until->getTimestamp());
     }
 
+    public function test503HonoursRetryAfterLike429(): void
+    {
+        $h = new NetHarness();
+        $h->client->pushStatus(503, '', ['Retry-After' => '120']);
+        $this->get($h);
+        $until = $h->state->get('brouter')->backoffUntil;
+        self::assertNotNull($until);
+        self::assertSame($h->clock->now()->getTimestamp() + 120, $until->getTimestamp());
+    }
+
     /** T-NET-05 */
     public function testFiveConsecutiveFailuresOpenTheCircuitAndItDoublesAfterAFailedProbe(): void
     {

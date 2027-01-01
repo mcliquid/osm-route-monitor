@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Attribution;
 
+use App\Repository\FindingRecord;
+
 /** JSON payload stored in findings.cause (format v1). */
 final class CauseResult
 {
@@ -13,20 +15,41 @@ final class CauseResult
     public const STATUS_ERROR = 'error';
     public const STATUS_RUNNING = 'running';
 
+    public static function scopeKey(FindingRecord $finding, string $t1, string $t2): string
+    {
+        return hash('sha256', implode("\0", [
+            $finding->fingerprint,
+            $finding->refGeometry,
+            $finding->curGeometry,
+            $t1,
+            $t2,
+        ]));
+    }
+
     /**
      * @param array<string,mixed>|null $decoded
      */
-    public static function isCurrent(?array $decoded, string $fingerprint): bool
+    public static function isCurrent(?array $decoded, string $scopeKey): bool
     {
         if ($decoded === null) {
             return false;
         }
-        if (($decoded['fingerprint'] ?? '') !== $fingerprint) {
+        if (($decoded['scope_key'] ?? '') !== $scopeKey) {
             return false;
         }
         $status = $decoded['status'] ?? '';
 
         return in_array($status, [self::STATUS_OK, self::STATUS_EMPTY], true);
+    }
+
+    /**
+     * @param array<string,mixed>|null $decoded
+     */
+    public static function canResumeRunning(?array $decoded, string $scopeKey): bool
+    {
+        return $decoded !== null
+            && ($decoded['scope_key'] ?? '') === $scopeKey
+            && ($decoded['status'] ?? '') === self::STATUS_RUNNING;
     }
 
     /**

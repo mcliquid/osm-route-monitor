@@ -8,7 +8,6 @@ use App\Attribution\AdiffParser;
 use App\Attribution\CauseAnalyzer;
 use App\Attribution\CauseResult;
 use App\Attribution\OsmApiReader;
-use App\Attribution\OverpassCauseQuery;
 use App\Net\BudgetExceeded;
 use App\Net\CircuitOpen;
 use App\Net\LimitReached;
@@ -16,7 +15,6 @@ use App\Net\NetPolicy;
 use App\Net\NetworkException;
 use App\Net\PoliteHttp;
 use App\Ops\WorkerLock;
-use App\Repository\FindingRecord;
 use App\Repository\FindingRepository;
 use App\Repository\ReferenceRepository;
 use App\Repository\RunRepository;
@@ -62,16 +60,20 @@ final class CauseInvestigationService
         if ($finding === null) {
             throw new ValidationException('Die Meldung wurde nicht gefunden.');
         }
+        $window = $this->analyzer->timeWindow($finding);
+        $scopeKey = CauseResult::scopeKey($finding, $window['t1'], $window['t2']);
         $stored = CauseResult::decode($finding->cause);
-        if (CauseResult::isCurrent($stored, $finding->fingerprint)) {
+        if (CauseResult::isCurrent($stored, $scopeKey)) {
             return 'cached';
         }
-        if ($stored !== null && ($stored['status'] ?? '') === CauseResult::STATUS_RUNNING) {
+        if ($stored !== null && ($stored['status'] ?? '') === CauseResult::STATUS_RUNNING
+            && ($stored['scope_key'] ?? '') !== $scopeKey) {
             return 'busy';
         }
 
         $now = Time::iso($this->clock->now());
-        if (!$this->findings->claimCauseInvestigation($findingId, $finding->fingerprint, $now)) {
+        if (!$this->findings->claimCauseInvestigation($findingId, $scopeKey, $now)
+            && !CauseResult::canResumeRunning($stored, $scopeKey)) {
             return 'busy';
         }
 
@@ -124,9 +126,7 @@ final class CauseInvestigationService
         if ($response->status !== 200) {
             throw new NetworkException('Overpass HTTP ' . $response->status);
         }
-        if (!AdiffParser::isUsableAdiff($response->body)) {
-            throw new ValidationException('Overpass-Antwort ist unvollständig oder fehlerhaft.');
-        }
+        AdiffParser::assertValidEnvelope($response->body);
 
         return $response->body;
     }

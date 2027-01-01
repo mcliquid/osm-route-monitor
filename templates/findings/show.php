@@ -30,6 +30,7 @@ $lineLabel = static function (string $line): string {
     return match ($line) {
         'ref' => 'bisherige Strecke',
         'cur' => 'neue Strecke',
+        'unknown' => 'Streckenseite unbekannt',
         default => 'gemeinsamer Abschnitt',
     };
 };
@@ -121,13 +122,17 @@ $lineLabel = static function (string $line): string {
                             <?php if (!empty($item['timestamp'])): ?> · <?= e($fmt->dateTime((string) $item['timestamp'])) ?><?php endif; ?>
                             <?php if (!empty($item['comment'])): ?> · „<?= e((string) $item['comment']) ?>“<?php endif; ?>
                         </p>
-                        <p class="link-row">
-                            <a href="<?= e(LinkBuilder::object($type, $oid)) ?>" rel="noopener noreferrer">OSM</a>
-                            <a href="<?= e(LinkBuilder::osmcha((int) $item['changeset_id'])) ?>" rel="noopener noreferrer">OSMCha</a>
-                            <a href="<?= e(LinkBuilder::history($type, $oid)) ?>" rel="noopener noreferrer">Historie</a>
-                            <a href="<?= e(LinkBuilder::josmLoadObject($type, $oid)) ?>" rel="noopener noreferrer">JOSM</a>
-                        </p>
+                    <?php elseif (!empty($item['changeset_unclear'])): ?>
+                        <p class="muted">Changeset unbekannt (siehe Objekthistorie).</p>
                     <?php endif; ?>
+                    <p class="link-row">
+                        <a href="<?= e(LinkBuilder::object($type, $oid)) ?>" rel="noopener noreferrer">OSM</a>
+                        <?php if (!empty($item['changeset_id'])): ?>
+                            <a href="<?= e(LinkBuilder::osmcha((int) $item['changeset_id'])) ?>" rel="noopener noreferrer">OSMCha</a>
+                        <?php endif; ?>
+                        <a href="<?= e(LinkBuilder::history($type, $oid)) ?>" rel="noopener noreferrer">Historie</a>
+                        <a href="<?= e(LinkBuilder::josmLoadObject($type, $oid)) ?>" rel="noopener noreferrer">JOSM</a>
+                    </p>
                 </li>
             <?php endforeach; ?>
             <?php if ($currentTier !== ''): ?>

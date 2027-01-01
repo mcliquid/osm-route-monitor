@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Controller;
 
 use App\App\View;
+use App\Attribution\CauseAnalyzer;
 use App\Attribution\CauseResult;
 use App\Attribution\LinkBuilder;
 use App\Finding\CauseInvestigationService;
@@ -27,6 +28,7 @@ final class FindingController
         private readonly FindingRepository $findings,
         private readonly FindingService $service,
         private readonly CauseInvestigationService $causeInvestigation,
+        private readonly CauseAnalyzer $causeAnalyzer,
         private readonly RouteRepository $routes,
         private readonly Flash $flash,
         private readonly \App\Http\Csrf $csrf,
@@ -55,7 +57,13 @@ final class FindingController
         }
         $route = $this->routes->find($finding->routeId);
         $cause = CauseResult::decode($finding->cause);
-        if ($cause !== null && ($cause['fingerprint'] ?? '') !== $finding->fingerprint) {
+        try {
+            $window = $this->causeAnalyzer->timeWindow($finding);
+            $scopeKey = CauseResult::scopeKey($finding, $window['t1'], $window['t2']);
+            if ($cause !== null && ($cause['scope_key'] ?? '') !== $scopeKey) {
+                $cause = null;
+            }
+        } catch (ValidationException) {
             $cause = null;
         }
 

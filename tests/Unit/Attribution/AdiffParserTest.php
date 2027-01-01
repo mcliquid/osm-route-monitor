@@ -29,7 +29,7 @@ final class AdiffParserTest extends TestCase
 <?xml version="1.0"?>
 <osm version="0.6">
 <action type="delete">
-  <old><way id="9" version="3"/></old>
+  <old><way id="9" version="3"><tag k="highway" v="path"/></way></old>
   <new><way id="9" visible="true"/></new>
 </action>
 </osm>

@@ -37,9 +37,7 @@ final class AdiffParser
                     continue;
                 }
                 $change = self::fromAction($type, $node);
-                if ($change !== null) {
-                    yield $change;
-                }
+                yield $change;
             }
         } finally {
             $reader->close();
@@ -52,8 +50,32 @@ final class AdiffParser
         return iterator_to_array(self::each($xml), false);
     }
 
-    private static function fromAction(string $action, \DOMNode $node): ?OsmChange
+    /**
+     * @throws ValidationException when the envelope is unusable (truncated, error remark, incomplete)
+     */
+    public static function assertValidEnvelope(string $body): void
     {
+        if (preg_match('/<!DOCTYPE/i', $body) === 1) {
+            throw new ValidationException('Overpass-Antwort enthält ein DOCTYPE und wird abgelehnt.');
+        }
+        if (preg_match('/<remark\b/i', $body) === 1 || preg_match('/<error\b/i', $body) === 1) {
+            throw new ValidationException('Overpass-Antwort enthält eine Fehlermeldung.');
+        }
+        if (!str_contains($body, '<osm') || !str_contains($body, '</osm>')) {
+            throw new ValidationException('Overpass-Antwort ist unvollständig (kein vollständiges osm-Element).');
+        }
+        $reader = new XMLReader();
+        if (!$reader->XML($body, 'UTF-8', LIBXML_NONET | LIBXML_COMPACT)) {
+            throw new ValidationException('Overpass-Antwort ist kein gültiges XML.');
+        }
+        $reader->close();
+    }
+
+    private static function fromAction(string $action, \DOMNode $node): OsmChange
+    {
+        if (!in_array($action, ['create', 'modify', 'delete'], true)) {
+            throw new ValidationException('Overpass-Aktion mit unbekanntem Typ: ' . $action);
+        }
         $old = null;
         $new = null;
         foreach ($node->childNodes as $child) {
@@ -68,12 +90,18 @@ final class AdiffParser
                 $new = self::readObject($child);
             }
         }
-        if ($action === 'create' && $new === null && $old === null) {
-            return null;
+        if ($action === 'create' && $new === null) {
+            throw new ValidationException('Overpass create-Aktion ohne Objekt.');
+        }
+        if ($action === 'delete' && $old === null) {
+            throw new ValidationException('Overpass delete-Aktion ohne old-Objekt.');
+        }
+        if ($action === 'modify' && ($old === null || $new === null)) {
+            throw new ValidationException('Overpass modify-Aktion ist unvollständig.');
         }
         $primary = $new ?? $old;
         if ($primary === null) {
-            return null;
+            throw new ValidationException('Overpass-Aktion ohne Objekt.');
         }
         $secondary = $new !== null ? $old : null;
 
@@ -181,15 +209,15 @@ final class AdiffParser
         ];
     }
 
+    /** @deprecated use assertValidEnvelope() before parse */
     public static function isUsableAdiff(string $body): bool
     {
-        if (preg_match('/<!DOCTYPE/i', $body) === 1) {
-            return false;
-        }
-        if (preg_match('/<remark\b/i', $body) === 1) {
-            return false;
-        }
+        try {
+            self::assertValidEnvelope($body);
 
-        return str_contains($body, '<action');
+            return true;
+        } catch (ValidationException) {
+            return false;
+        }
     }
 }

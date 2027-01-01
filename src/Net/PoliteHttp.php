@@ -106,6 +106,9 @@ final class PoliteHttp
         } elseif ($status === 429) {
             $retryAfter = RetryAfter::seconds($response->header('retry-after'), $this->clock->now(), $this->policy->retryAfterCapS);
             $this->breaker->recordFailure($provider, 'HTTP 429', $retryAfter, true);
+        } elseif ($status === 503 && $response->header('retry-after') !== null && $response->header('retry-after') !== '') {
+            $retryAfter = RetryAfter::seconds($response->header('retry-after'), $this->clock->now(), $this->policy->retryAfterCapS);
+            $this->breaker->recordFailure($provider, 'HTTP 503', $retryAfter, true);
         } elseif ($status >= 500) {
             $this->breaker->recordFailure($provider, 'HTTP ' . $status);
         } elseif ($usageKey !== 'brouter') {

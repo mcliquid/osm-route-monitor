@@ -132,17 +132,22 @@ final class FindingRepository
         $this->db->execute('UPDATE findings SET cause = NULL WHERE id = ?', [$id]);
     }
 
-    public function claimCauseInvestigation(int $id, string $fingerprint, string $nowIso): bool
+    public function claimCauseInvestigation(int $id, string $scopeKey, string $nowIso): bool
     {
         $running = CauseResult::encode([
-            'fingerprint' => $fingerprint,
+            'scope_key' => $scopeKey,
             'status' => CauseResult::STATUS_RUNNING,
             'analyzed_at' => $nowIso,
         ]);
 
         return $this->db->execute(
-            "UPDATE findings SET cause = ? WHERE id = ? AND (cause IS NULL OR cause = '' OR json_extract(cause, '$.fingerprint') <> ? OR json_extract(cause, '$.status') NOT IN ('ok','empty','running'))",
-            [$running, $id, $fingerprint],
+            "UPDATE findings SET cause = ? WHERE id = ? AND (
+                cause IS NULL OR cause = '' OR
+                json_extract(cause, '$.scope_key') <> ? OR
+                (json_extract(cause, '$.status') = 'running' AND json_extract(cause, '$.scope_key') = ?) OR
+                json_extract(cause, '$.status') NOT IN ('ok','empty','running')
+            )",
+            [$running, $id, $scopeKey, $scopeKey],
         ) > 0;
     }
 

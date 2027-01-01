@@ -479,6 +479,7 @@ final class Kernel
             $c->get(FindingRepository::class),
             $c->get(FindingService::class),
             $c->get(CauseInvestigationService::class),
+            $c->get(CauseAnalyzer::class),
             $c->get(RouteRepository::class),
             $c->get(Flash::class),
             $c->get(Csrf::class),
@@ -488,6 +489,7 @@ final class Kernel
             $c->get(ReferenceRepository::class),
             $c->get(RunRepository::class),
             $c->get(FindingRepository::class),
+            $c->get(CauseAnalyzer::class),
         ));
         $c->set(AuthController::class, static fn (Container $c): AuthController => new AuthController(
             $c->get(View::class),

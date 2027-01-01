@@ -45,13 +45,13 @@ final class OsmApiReader
                 'GET',
                 $url,
                 ['Referer' => $this->referer],
-                null,
-                15,
-            );
-            if ($response->status !== 200) {
-                throw new NetworkException('OSM API HTTP ' . $response->status);
-            }
-            $data = json_decode($response->body, true);
+            null,
+            5,
+        );
+        if ($response->status !== 200) {
+            throw new NetworkException('OSM API HTTP ' . $response->status);
+        }
+        $data = json_decode($response->body, true);
             $items = is_array($data) ? ($data['changesets'] ?? []) : [];
             if (!is_array($items)) {
                 continue;
@@ -96,7 +96,7 @@ final class OsmApiReader
             $url,
             ['Referer' => $this->referer],
             null,
-            15,
+            5,
         );
         if ($response->status !== 200) {
             throw new NetworkException('OSM API HTTP ' . $response->status);
