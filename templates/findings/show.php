@@ -40,7 +40,7 @@ $lineLabel = static function (string $line): string {
         <h1><?= e($finding->title) ?></h1>
         <span class="badge"><?= e($fmt->findingState($finding->state)) ?></span>
     </div>
-    <?php if ($legacyTitleHint): ?>
+    <?php if ($legacyTitleHint ?? false): ?>
         <p class="muted">Hinweis: Formulierungen wie „statt … jetzt …“ in älteren Titeln beschreiben zwei verschiedene Streckenabschnitte, keine Tagänderung am selben OSM-Objekt.</p>
     <?php endif; ?>
     <?php if ($route !== null): ?>

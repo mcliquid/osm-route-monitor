@@ -43,6 +43,9 @@ final class CauseAnalyzer
         if ($discover === null) {
             throw new ValidationException('Prüflauf der Meldung nicht gefunden.');
         }
+        if ($discover->startedAt === null || $discover->startedAt === '') {
+            throw new ValidationException('Prüflauf der Meldung hat keinen Startzeitpunkt.');
+        }
         $t2 = $discover->startedAt;
         $prior = null;
         foreach ($this->runs->completedChecks($finding->routeId, $finding->referenceId, $finding->firstRunId, 30) as $run) {
@@ -66,6 +69,9 @@ final class CauseAnalyzer
             $notes[] = 'Es gab keinen erfolgreichen Prüflauf vor der Entdeckung; als Start dient die Referenz (konservativer Fallback).';
         } else {
             $anchor = $prior->startedAt;
+        }
+        if ($anchor === null || $anchor === '') {
+            throw new ValidationException('Zeitfenster-Anker fehlt (Prüflauf ohne started_at).');
         }
         $t1 = (new \DateTimeImmutable($anchor))
             ->modify('-' . self::BROUTER_LAG_DAYS . ' days')
