@@ -133,7 +133,7 @@ final class JobHarness
         $this->meta = new MetaRepository($this->db);
         $this->maintenanceRepo = new MaintenanceRepository($this->db, $this->meta);
         $this->providerStates = new ProviderStateRepository($this->db, $this->meta);
-        $this->usage = new ApiUsageRepository($this->db);
+        $this->usage = new ApiUsageRepository($this->db, $this->meta);
 
         $limiter = new UsageLimiter($this->usage, $this->clock, $policy->dailyLimits);
         $breaker = new CircuitBreaker(

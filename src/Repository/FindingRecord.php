@@ -27,6 +27,7 @@ final class FindingRecord
         public readonly ?string $lastReportedAt,
         public readonly int $mailPending,
         public readonly string $note,
+        public readonly ?string $cause,
         public readonly string $createdAt,
         public readonly string $updatedAt,
     ) {
@@ -56,6 +57,7 @@ final class FindingRecord
             Row::nullableString($row, 'last_reported_at'),
             Row::int($row, 'mail_pending'),
             Row::string($row, 'note'),
+            Row::nullableString($row, 'cause'),
             Row::string($row, 'created_at'),
             Row::string($row, 'updated_at'),
         );

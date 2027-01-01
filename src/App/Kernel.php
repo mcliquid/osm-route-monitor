@@ -14,6 +14,9 @@ use App\Controller\RunController;
 use App\Controller\SetupController;
 use App\Db\Database;
 use App\Db\Migrator;
+use App\Attribution\CauseAnalyzer;
+use App\Attribution\OsmApiReader;
+use App\Finding\CauseInvestigationService;
 use App\Finding\FindingConfig;
 use App\Finding\FindingService;
 use App\Gpx\GpxLimits;
@@ -240,7 +243,10 @@ final class Kernel
             $c->get(Database::class),
             $c->get(MetaRepository::class),
         ));
-        $c->set(ApiUsageRepository::class, static fn (Container $c): ApiUsageRepository => new ApiUsageRepository($c->get(Database::class)));
+        $c->set(ApiUsageRepository::class, static fn (Container $c): ApiUsageRepository => new ApiUsageRepository(
+            $c->get(Database::class),
+            $c->get(MetaRepository::class),
+        ));
         $c->set(UsageLimiter::class, static fn (Container $c): UsageLimiter => new UsageLimiter(
             $c->get(ApiUsageRepository::class),
             $c->get(Clock::class),
@@ -447,12 +453,35 @@ final class Kernel
             $c->get(ChunkRepository::class),
             $c->get(FindingRepository::class),
         ));
+        $c->set(CauseAnalyzer::class, static fn (Container $c): CauseAnalyzer => new CauseAnalyzer(
+            $c->get(RunRepository::class),
+            $c->get(ReferenceRepository::class),
+        ));
+        $c->set(OsmApiReader::class, static fn (Container $c): OsmApiReader => new OsmApiReader(
+            $c->get(PoliteHttp::class),
+            $c->get(Config::class)->string('osm_api.base_url'),
+            $c->get(Config::class)->string('app.base_url'),
+        ));
+        $c->set(CauseInvestigationService::class, static fn (Container $c): CauseInvestigationService => new CauseInvestigationService(
+            $c->get(FindingRepository::class),
+            $c->get(RunRepository::class),
+            $c->get(ReferenceRepository::class),
+            $c->get(CauseAnalyzer::class),
+            $c->get(PoliteHttp::class),
+            $c->get(OsmApiReader::class),
+            $c->get(WorkerLock::class),
+            $c->get(Clock::class),
+            $c->get(Config::class)->string('overpass.url'),
+            $c->get(Config::class)->string('app.base_url'),
+        ));
         $c->set(FindingController::class, static fn (Container $c): FindingController => new FindingController(
             $c->get(View::class),
             $c->get(FindingRepository::class),
             $c->get(FindingService::class),
+            $c->get(CauseInvestigationService::class),
             $c->get(RouteRepository::class),
             $c->get(Flash::class),
+            $c->get(Csrf::class),
         ));
         $c->set(ApiController::class, static fn (Container $c): ApiController => new ApiController(
             $c->get(RouteRepository::class),
@@ -493,6 +522,7 @@ final class Kernel
         $router->get('/findings', [FindingController::class, 'index']);
         $router->get('/findings/{id}', [FindingController::class, 'show']);
         $router->post('/findings/{id}/transition', [FindingController::class, 'transition']);
+        $router->post('/findings/{id}/cause', [FindingController::class, 'investigateCause']);
 
         $router->get('/api/routes/{id}/map', [ApiController::class, 'routeMap']);
         $router->get('/api/runs/{id}/map', [ApiController::class, 'runMap']);

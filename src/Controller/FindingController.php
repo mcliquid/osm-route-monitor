@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace App\Controller;
 
 use App\App\View;
+use App\Attribution\CauseResult;
 use App\Attribution\LinkBuilder;
+use App\Finding\CauseInvestigationService;
 use App\Finding\FindingService;
 use App\Finding\FindingStateMachine;
 use App\Finding\InvalidTransition;
@@ -24,8 +26,10 @@ final class FindingController
         private readonly View $view,
         private readonly FindingRepository $findings,
         private readonly FindingService $service,
+        private readonly CauseInvestigationService $causeInvestigation,
         private readonly RouteRepository $routes,
         private readonly Flash $flash,
+        private readonly \App\Http\Csrf $csrf,
     ) {
     }
 
@@ -50,6 +54,10 @@ final class FindingController
             return Response::html($this->view->render('error', ['title' => 'Nicht gefunden', 'status' => 404, 'message' => 'Die Meldung wurde nicht gefunden.']), 404);
         }
         $route = $this->routes->find($finding->routeId);
+        $cause = CauseResult::decode($finding->cause);
+        if ($cause !== null && ($cause['fingerprint'] ?? '') !== $finding->fingerprint) {
+            $cause = null;
+        }
 
         return Response::html($this->view->render('findings/show', [
             'title' => $finding->title,
@@ -62,9 +70,32 @@ final class FindingController
             ],
             'finding' => $finding,
             'route' => $route,
+            'cause' => $cause,
+            'legacyTitleHint' => self::needsLegacyTitleHint($finding->title),
             'externalLinks' => self::externalLinks($finding, $route),
             'actions' => FindingStateMachine::actionsFor($finding->state),
         ]));
+    }
+
+    /** @param array<string,string> $params */
+    public function investigateCause(Request $request, array $params = []): Response
+    {
+        $id = (int) ($params['id'] ?? 0);
+        try {
+            $this->csrf->verify($request);
+            $outcome = $this->causeInvestigation->investigate($id);
+            if ($outcome === 'cached') {
+                $this->flash->add('info', 'Die gespeicherten Untersuchungsergebnisse werden angezeigt.');
+            } elseif ($outcome === 'busy') {
+                $this->flash->add('info', 'Die Untersuchung läuft bereits oder wurde soeben gestartet.');
+            } else {
+                $this->flash->add('info', 'Die Ursachenuntersuchung wurde abgeschlossen.');
+            }
+        } catch (ValidationException $e) {
+            $this->flash->add('error', $e->getMessage());
+        }
+
+        return Response::redirect('/findings/' . $id);
     }
 
     /** @param array<string,string> $params */
@@ -89,13 +120,20 @@ final class FindingController
         return Response::redirect('/findings/' . $id);
     }
 
+    private static function needsLegacyTitleHint(string $title): bool
+    {
+        return preg_match('/,\s*statt\s+\w+=/u', $title) === 1;
+    }
+
     /**
      * @param ?\App\Repository\RouteRecord $route
      * @return list<array{label:string,url:string}>
      */
     private static function externalLinks(\App\Repository\FindingRecord $finding, ?\App\Repository\RouteRecord $route): array
     {
-        $points = Polyline::decode($finding->curGeometry !== '' ? $finding->curGeometry : $finding->refGeometry);
+        $refPoints = Polyline::decode($finding->refGeometry);
+        $curPoints = Polyline::decode($finding->curGeometry);
+        $points = $curPoints !== [] ? $curPoints : $refPoints;
         if ($points === []) {
             return [];
         }
@@ -106,10 +144,12 @@ final class FindingController
             ['label' => 'iD-Editor', 'url' => LinkBuilder::idEditor($center)],
             ['label' => 'JOSM (Ausschnitt)', 'url' => LinkBuilder::josmLoadAndZoom($box)],
         ];
-        if ($route !== null) {
+        if ($route !== null && $refPoints !== []) {
+            $start = $refPoints[0];
+            $end = $refPoints[count($refPoints) - 1];
             $links[] = [
                 'label' => 'BRouter-Web',
-                'url' => LinkBuilder::brouterWeb([$center, $center], $route->profile, $center),
+                'url' => LinkBuilder::brouterWeb([$start, $end], $route->profile, $center),
             ];
         }
 

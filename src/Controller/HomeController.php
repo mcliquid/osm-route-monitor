@@ -50,14 +50,13 @@ final class HomeController
             ];
         }
         $usage = [];
-        foreach (['brouter'] as $key) {
+        foreach (['brouter', 'overpass', 'osm_api'] as $key) {
             $usage[$key] = ['used' => $this->usage->used($key), 'limit' => $this->usage->limit($key)];
         }
         $providerRows = [];
         foreach (NetPolicy::PROVIDERS as $name) {
             $providerRows[$name] = $this->providers->get($name);
         }
-
         return Response::html($this->view->render('routes/index', [
             'title' => 'Übersicht',
             'rows' => $rows,
@@ -75,9 +74,19 @@ final class HomeController
     {
         unset($params);
         $this->csrf->verify($request);
-        $this->providers->recordSuccess(NetPolicy::BROUTER);
-        $this->flash->add('info', 'Routing-Dienst manuell freigegeben.');
-        $this->flash->add('info', 'Automatische Anfragen an BRouter werden wieder gestartet, sobald die Sperre aufgehoben ist.');
+        $provider = $request->postString('provider') ?? NetPolicy::BROUTER;
+        if (!in_array($provider, NetPolicy::PROVIDERS, true)) {
+            $this->flash->add('error', 'Unbekannter Anbieter.');
+
+            return Response::redirect('/');
+        }
+        $this->providers->recordSuccess($provider);
+        $label = match ($provider) {
+            NetPolicy::OVERPASS => 'Overpass',
+            NetPolicy::OSM_API => 'OSM-API',
+            default => 'BRouter',
+        };
+        $this->flash->add('info', $label . ' manuell freigegeben.');
 
         return Response::redirect('/');
     }

@@ -22,6 +22,21 @@ final class WayTags
      */
     public static function dominant(array $segments, float $from, float $to, int $max = 3): array
     {
+        $out = [];
+        foreach (array_keys(self::valuesByLength($segments, $from, $to, 'highway')) as $highway) {
+            foreach (self::overlaps($segments, $from, $to) as [$segment]) {
+                if (self::value($segment->waytags, 'highway') === $highway) {
+                    $out[] = $segment->waytags;
+                    break;
+                }
+            }
+            if (count($out) >= $max) {
+                break;
+            }
+        }
+        if ($out !== []) {
+            return $out;
+        }
         $weights = [];
         foreach (self::overlaps($segments, $from, $to) as [$segment, $length]) {
             $weights[$segment->waytags] = ($weights[$segment->waytags] ?? 0.0) + $length;
@@ -29,6 +44,38 @@ final class WayTags
         arsort($weights);
 
         return array_slice(array_map('strval', array_keys($weights)), 0, $max);
+    }
+
+    /**
+     * Values of $key on [from, to] ordered by covered length (longest first).
+     *
+     * @param list<WaySegment> $segments
+     * @return list<string>
+     */
+    public static function valuesByLength(array $segments, float $from, float $to, string $key): array
+    {
+        $weights = self::valuesByLengthMap($segments, $from, $to, $key);
+        arsort($weights);
+
+        return array_map('strval', array_keys($weights));
+    }
+
+    /**
+     * @param list<WaySegment> $segments
+     * @return array<string,float> value => metres on range
+     */
+    public static function valuesByLengthMap(array $segments, float $from, float $to, string $key): array
+    {
+        $weights = [];
+        foreach (self::overlaps($segments, $from, $to) as [$segment, $length]) {
+            $value = self::value($segment->waytags, $key);
+            if ($value === null) {
+                continue;
+            }
+            $weights[$value] = ($weights[$value] ?? 0.0) + $length;
+        }
+
+        return $weights;
     }
 
     /**

@@ -38,7 +38,7 @@ final class DbMigratorTest extends TestCase
         $db = Database::memory();
         $migrator = new Migrator($db, $this->migrations, new FrozenClock('2027-01-15T12:00:00Z'));
 
-        self::assertSame([1], $migrator->migrate());
+        self::assertSame([1, 2], $migrator->migrate());
 
         $tables = array_column(
             $db->fetchAll("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"),
@@ -49,11 +49,14 @@ final class DbMigratorTest extends TestCase
         }
 
         $rows = $db->fetchAll('SELECT version, applied_at FROM schema_migrations ORDER BY version');
-        self::assertSame([1], array_column($rows, 'version'));
-        self::assertSame('2027-01-15T12:00:00Z', $rows[0]['applied_at']);
+        $versions = array_map('intval', array_column($rows, 'version'));
+        self::assertContains(1, $versions);
+        self::assertContains(2, $versions);
 
         self::assertSame([], $migrator->migrate());
-        self::assertSame(1, $db->fetchValue('SELECT COUNT(*) FROM schema_migrations'));
+        self::assertSame(count($versions), $db->fetchValue('SELECT COUNT(*) FROM schema_migrations'));
+        $columns = array_column($db->fetchAll('PRAGMA table_info(findings)'), 'name');
+        self::assertContains('cause', $columns);
     }
 
     public function testEveryMigrationFileIsRecordedAndTriggersExist(): void

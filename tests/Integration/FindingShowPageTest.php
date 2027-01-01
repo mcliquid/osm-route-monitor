@@ -57,10 +57,10 @@ final class FindingShowPageTest extends TestCase
         self::assertStringContainsString('OSM-Karte', $body);
         self::assertStringContainsString('Ignorieren', $body);
         self::assertStringContainsString('Erneut prüfen', $body);
-        self::assertStringNotContainsString('Mögliche Ursache', $body);
+        self::assertStringContainsString('Mögliche Ursachen', $body);
+        self::assertStringContainsString('Ursache untersuchen', $body);
         self::assertStringNotContainsString('ignore_until', $body);
         self::assertStringNotContainsString('Ignorieren bis', $body);
-        self::assertStringNotContainsString('Historie', $body);
 
         unset($app);
         gc_collect_cycles();

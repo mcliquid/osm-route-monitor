@@ -84,9 +84,27 @@ final class ApiController
             return Response::json(['error' => 'Nicht gefunden.'], 404);
         }
 
+        $candidates = [];
+        $cause = \App\Attribution\CauseResult::decode($finding->cause);
+        if ($cause !== null && ($cause['fingerprint'] ?? '') === $finding->fingerprint) {
+            foreach ($cause['items'] ?? [] as $item) {
+                if (!is_array($item)) {
+                    continue;
+                }
+                $candidates[] = [
+                    'osm_type' => (string) ($item['type'] ?? ''),
+                    'osm_id' => (int) ($item['id'] ?? 0),
+                    'action' => (string) ($item['action'] ?? 'modify'),
+                    'old_geometry' => $item['old_geometry'] ?? null,
+                    'new_geometry' => $item['new_geometry'] ?? null,
+                ];
+            }
+        }
+
         return Response::json([
             'ref_part' => $finding->refGeometry,
             'cur_part' => $finding->curGeometry,
+            'candidates' => $candidates,
         ]);
     }
 

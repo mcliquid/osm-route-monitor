@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Repository;
 
+use App\Attribution\CauseResult;
 use App\Compare\Deviation;
 use App\Db\Database;
 
@@ -116,6 +117,33 @@ final class FindingRepository
             'UPDATE findings SET state = ?, resolved_run_id = NULL, updated_at = ? WHERE id = ?',
             [$state, $nowIso, $id],
         );
+    }
+
+    public function saveCause(int $id, string $json, string $nowIso): void
+    {
+        $this->db->execute(
+            'UPDATE findings SET cause = ?, updated_at = ? WHERE id = ?',
+            [$json, $nowIso, $id],
+        );
+    }
+
+    public function clearCause(int $id): void
+    {
+        $this->db->execute('UPDATE findings SET cause = NULL WHERE id = ?', [$id]);
+    }
+
+    public function claimCauseInvestigation(int $id, string $fingerprint, string $nowIso): bool
+    {
+        $running = CauseResult::encode([
+            'fingerprint' => $fingerprint,
+            'status' => CauseResult::STATUS_RUNNING,
+            'analyzed_at' => $nowIso,
+        ]);
+
+        return $this->db->execute(
+            "UPDATE findings SET cause = ? WHERE id = ? AND (cause IS NULL OR cause = '' OR json_extract(cause, '$.fingerprint') <> ? OR json_extract(cause, '$.status') NOT IN ('ok','empty','running'))",
+            [$running, $id, $fingerprint],
+        ) > 0;
     }
 
     public function setNote(int $id, string $note, string $nowIso): void
