@@ -54,7 +54,7 @@ final class NetHarness
         $this->policy = NetPolicy::fromConfig($config);
         $meta = new MetaRepository($this->db);
         $this->state = new ProviderStateRepository($this->db, $meta);
-        $this->usage = new ApiUsageRepository($this->db);
+        $this->usage = new ApiUsageRepository($this->db, $meta);
         $logger = Logger::null($this->clock);
         $this->limiter = new UsageLimiter($this->usage, $this->clock, $this->policy->dailyLimits);
         $this->breaker = new CircuitBreaker(

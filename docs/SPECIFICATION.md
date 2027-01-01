@@ -140,7 +140,7 @@ Nicht-Ziele: Bearbeiten von OSM-Daten (das Tool **DARF NICHT** schreibend auf OS
 | `limits.brouter_per_week` | 150 | je sieben Tage rollend (R5) |
 | `limits.brouter_probe_per_day` / `_per_week` | 20 / 60 | HEAD/Profil (R5) |
 | `limits.overpass_per_day` / `_per_week` | 20 / 60 | (Woche R5) |
-| `limits.osm_api_per_day` / `_per_week` | 20 / 60 | (Woche R5) |
+| `limits.osm_api_per_day` / `_per_week` | 5 / 60 | (Woche R5); Hardcap 5 für Ursachenanalyse |
 | `limits.mail_per_day` / `_per_week` | 10 / 40 | (Woche R5) |
 | `limits.brouter_free_per_week` | 25 | Teil der Wochenmenge, den Routen nicht belegen dürfen (R6) |
 | `net.pause_s.brouter` | 5 | Mindestpause ab **Ende** des letzten Requests |

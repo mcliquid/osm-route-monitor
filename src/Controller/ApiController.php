@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Controller;
 
+use App\Attribution\CauseAnalyzer;
+use App\Attribution\CauseResult;
 use App\Http\Request;
 use App\Http\Response;
 use App\Repository\FindingRepository;
@@ -17,6 +19,7 @@ final class ApiController
         private readonly ReferenceRepository $references,
         private readonly RunRepository $runs,
         private readonly FindingRepository $findings,
+        private readonly CauseAnalyzer $causeAnalyzer,
     ) {
     }
 
@@ -84,9 +87,35 @@ final class ApiController
             return Response::json(['error' => 'Nicht gefunden.'], 404);
         }
 
+        $candidates = [];
+        $cause = CauseResult::decode($finding->cause);
+        $scopeOk = false;
+        try {
+            $window = $this->causeAnalyzer->timeWindow($finding);
+            $scopeOk = $cause !== null
+                && ($cause['scope_key'] ?? '') === CauseResult::scopeKey($finding, $window['t1'], $window['t2']);
+        } catch (\App\Support\ValidationException) {
+            $scopeOk = false;
+        }
+        if ($scopeOk) {
+            foreach ($cause['items'] ?? [] as $item) {
+                if (!is_array($item)) {
+                    continue;
+                }
+                $candidates[] = [
+                    'osm_type' => (string) ($item['type'] ?? ''),
+                    'osm_id' => (int) ($item['id'] ?? 0),
+                    'action' => (string) ($item['action'] ?? 'modify'),
+                    'old_geometry' => $item['old_geometry'] ?? null,
+                    'new_geometry' => $item['new_geometry'] ?? null,
+                ];
+            }
+        }
+
         return Response::json([
             'ref_part' => $finding->refGeometry,
             'cur_part' => $finding->curGeometry,
+            'candidates' => $candidates,
         ]);
     }
 

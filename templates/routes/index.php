@@ -55,16 +55,23 @@ if ($lastCron !== null && $lastCron !== '') {
         $brouter = $providers['brouter'] ?? null;
         $circuitOpen = $brouter !== null && $brouter->circuitOpenUntil !== null;
         ?>
-        <?php if ($circuitOpen): ?>
+        <?php foreach (\App\Net\NetPolicy::PROVIDERS as $providerName): ?>
+            <?php
+            $state = $providers[$providerName] ?? null;
+            if ($state === null || (!$state->manualBlock && $state->circuitOpenUntil === null)) {
+                continue;
+            }
+            ?>
             <form method="post" action="/provider/release" class="inline-form section-gap">
                 <input type="hidden" name="_csrf" value="<?= e($csrfToken) ?>">
+                <input type="hidden" name="provider" value="<?= e($providerName) ?>">
                 <p class="alert alert-warning">
-                    BRouter ist gesperrt (Circuit offen bis <?= e($fmt->dateTime(\App\Support\Time::iso($brouter->circuitOpenUntil))) ?>).
-                    Automatische Anfragen bleiben aus, bis Sie nach Prüfung von User-Agent und Volumen freigeben.
+                    <?= e($providerName) ?> ist gesperrt<?php if ($state->circuitOpenUntil !== null): ?>
+                        (Circuit offen bis <?= e($fmt->dateTime(\App\Support\Time::iso($state->circuitOpenUntil))) ?>)<?php endif; ?>.
                 </p>
-                <button type="submit" class="button">BRouter manuell freigeben</button>
+                <button type="submit" class="button"><?= e($providerName) ?> manuell freigeben</button>
             </form>
-        <?php endif; ?>
+        <?php endforeach; ?>
         <p class="<?= e($cronStale ? 'alert alert-warning' : 'muted') ?>">
             Letzter Cron-Lauf: <?= e($fmt->dateTime($lastCron)) ?>
             <?php if ($cronStale): ?> (älter als 1 Stunde)<?php endif; ?>

@@ -74,6 +74,7 @@ final class PoliteHttp
         $this->limiter->assertAllowed($usageKey);
         $this->breaker->assertClosed($provider);
         $this->pause($provider);
+        $this->assertWithinDeadline();
 
         $timeoutS = $this->cappedTimeout($timeoutS);
         // curl negotiates and decodes gzip itself (CURLOPT_ENCODING), so no manual Accept-Encoding header is needed.
@@ -106,6 +107,9 @@ final class PoliteHttp
         } elseif ($status === 429) {
             $retryAfter = RetryAfter::seconds($response->header('retry-after'), $this->clock->now(), $this->policy->retryAfterCapS);
             $this->breaker->recordFailure($provider, 'HTTP 429', $retryAfter, true);
+        } elseif ($status === 503 && $response->header('retry-after') !== null && $response->header('retry-after') !== '') {
+            $retryAfter = RetryAfter::seconds($response->header('retry-after'), $this->clock->now(), $this->policy->retryAfterCapS);
+            $this->breaker->recordFailure($provider, 'HTTP 503', $retryAfter, true);
         } elseif ($status >= 500) {
             $this->breaker->recordFailure($provider, 'HTTP ' . $status);
         } elseif ($usageKey !== 'brouter') {
@@ -152,6 +156,17 @@ final class PoliteHttp
         $this->sleeper->sleep($waitS);
         if ($this->deadline !== null && Time::epochSeconds($this->clock->now()) >= Time::epochSeconds($this->deadline)) {
             throw new BudgetExceeded('Time budget exhausted after provider pause.');
+        }
+    }
+
+    /** @throws BudgetExceeded */
+    private function assertWithinDeadline(): void
+    {
+        if ($this->deadline === null) {
+            return;
+        }
+        if (Time::epochSeconds($this->clock->now()) >= Time::epochSeconds($this->deadline)) {
+            throw new BudgetExceeded('Time budget exhausted before HTTP request.');
         }
     }
 

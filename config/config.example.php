@@ -129,13 +129,25 @@ return [
 
     'limits' => [
         'brouter_per_day' => 150,
+        'overpass_per_day' => 5,
+        'osm_api_per_day' => 5,
         'mail_per_day' => 10,
+    ],
+
+    'overpass' => [
+        'url' => 'https://overpass-api.de/api/interpreter',
+    ],
+
+    'osm_api' => [
+        'base_url' => 'https://api.openstreetmap.org',
     ],
 
     'net' => [
         // Minimum pause between two requests to the same provider.
         'pause_s' => [
             'brouter' => 5,
+            'overpass' => 2,
+            'osm_api' => 1,
         ],
         'max_attempts' => 2,
         'backoff_base_s' => 60,

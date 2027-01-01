@@ -84,10 +84,12 @@ final class CircuitBreaker
 
         if ($circuitUntil !== null) {
             $this->logger->warning('circuit opened', ['provider' => $provider, 'failures' => $failures, 'reason' => $reason]);
-            $this->alerts->alert(
-                'circuit_open',
-                'Anbieter ' . $provider . ' wird bis ' . $circuitUntil->format('Y-m-d H:i') . ' UTC nicht mehr angefragt (letzter Fehler: ' . $reason . ').',
-            );
+            if ($provider === NetPolicy::BROUTER) {
+                $this->alerts->alert(
+                    'circuit_open',
+                    'Anbieter ' . $provider . ' wird bis ' . $circuitUntil->format('Y-m-d H:i') . ' UTC nicht mehr angefragt (letzter Fehler: ' . $reason . ').',
+                );
+            }
         }
     }
 
@@ -96,10 +98,12 @@ final class CircuitBreaker
     {
         $this->state->recordManualBlock($provider, $reason);
         $this->logger->error('provider blocked (403)', ['provider' => $provider]);
-        $this->alerts->alert(
-            'blocked_403',
-            'Möglicherweise gesperrt – User-Agent/Volumen prüfen (Anbieter ' . $provider . ', HTTP 403).',
-        );
+        if ($provider === NetPolicy::BROUTER) {
+            $this->alerts->alert(
+                'blocked_403',
+                'Möglicherweise gesperrt – User-Agent/Volumen prüfen (Anbieter ' . $provider . ', HTTP 403).',
+            );
+        }
     }
 
     private function plus(DateTimeImmutable $time, int $seconds): DateTimeImmutable

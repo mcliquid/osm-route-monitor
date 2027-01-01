@@ -276,7 +276,7 @@ final class RouteComparatorTest extends TestCase
         self::assertSame('detour', $deviations[0]->kind);
         self::assertSame('major', $deviations[0]->severity);
         self::assertSame('highway=track surface=gravel', $deviations[0]->curWaytags[0]);
-        self::assertStringContainsString('statt highway=secondary jetzt highway=track', $deviations[0]->title);
+        self::assertStringContainsString('größter Anteil bisher secondary, jetzt track', $deviations[0]->title);
         self::assertStringStartsWith('Umleitung km 1,0', $deviations[0]->title);
         self::assertStringContainsString('(+', $deviations[0]->title);
     }

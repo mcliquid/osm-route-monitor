@@ -15,6 +15,11 @@ use DateTimeZone;
  */
 final class UsageLimiter
 {
+    private const HARD_CAP = [
+        'overpass' => 5,
+        'osm_api' => 5,
+    ];
+
     /** @param array<string,int> $limits requests per UTC day per usage key */
     public function __construct(
         private readonly ApiUsageRepository $usage,
@@ -53,7 +58,12 @@ final class UsageLimiter
             throw new \InvalidArgumentException('Unknown usage key: ' . $usageKey);
         }
 
-        return $this->limits[$usageKey];
+        $limit = $this->limits[$usageKey];
+        if (array_key_exists($usageKey, self::HARD_CAP)) {
+            $limit = min($limit, self::HARD_CAP[$usageKey]);
+        }
+
+        return $limit;
     }
 
     /** Next day 00:05 UTC: when a paused run may continue (SPECIFICATION section 10.1). */

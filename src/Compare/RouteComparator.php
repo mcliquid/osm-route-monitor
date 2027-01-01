@@ -361,8 +361,8 @@ final class RouteComparator
     private static function tagValues(RouteLine $line, float $from, float $to): array
     {
         return [
-            'highway' => WayTags::values($line->waySegments, $from, $to, 'highway'),
-            'surface' => WayTags::values($line->waySegments, $from, $to, 'surface'),
+            'highway' => WayTags::valuesByLength($line->waySegments, $from, $to, 'highway'),
+            'surface' => WayTags::valuesByLength($line->waySegments, $from, $to, 'surface'),
         ];
     }
 }

@@ -26,7 +26,7 @@ final class DeviationClassifier
     {
         return $d->maxDistanceM <= $c->shiftMaxDistanceM
             && abs($d->deltaLengthM()) <= max(30.0, $c->shiftMaxDeltaRatio * $d->refLengthM())
-            && self::dominant($d->refWaytags, 'highway') === self::dominant($d->curWaytags, 'highway');
+            && self::leading($d->refTagValues, 'highway') === self::leading($d->curTagValues, 'highway');
     }
 
     private static function severity(string $kind, Deviation $d, CompareConfig $c): string
@@ -63,33 +63,28 @@ final class DeviationClassifier
         };
     }
 
-    /** ", statt highway=secondary jetzt highway=track" if the dominant highway (or else surface) changed. */
+    /** Length-weighted dominant tag on each line (two different ways, not an OSM tag change). */
     private static function tagChange(Deviation $d): string
     {
         foreach (['highway', 'surface'] as $key) {
-            $before = self::dominant($d->refWaytags, $key);
-            $after = self::dominant($d->curWaytags, $key);
+            $before = self::leading($d->refTagValues, $key);
+            $after = self::leading($d->curTagValues, $key);
             if ($after !== null && $before !== $after) {
                 return $before === null
-                    ? sprintf(', jetzt %s=%s', $key, $after)
-                    : sprintf(', statt %s=%s jetzt %s=%s', $key, $before, $key, $after);
+                    ? sprintf(', größter Anteil jetzt %s', $after)
+                    : sprintf(', größter Anteil bisher %s, jetzt %s', $before, $after);
             }
         }
 
         return '';
     }
 
-    /** @param list<string> $waytags dominant way tags, most important first */
-    private static function dominant(array $waytags, string $key): ?string
+    /** @param array<string,list<string>> $tagValues */
+    private static function leading(array $tagValues, string $key): ?string
     {
-        foreach ($waytags as $tags) {
-            $value = WayTags::value($tags, $key);
-            if ($value !== null) {
-                return $value;
-            }
-        }
+        $values = $tagValues[$key] ?? [];
 
-        return null;
+        return $values === [] ? null : $values[0];
     }
 
     public static function kmRange(float $from, float $to): string

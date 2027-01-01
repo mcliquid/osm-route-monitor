@@ -21,7 +21,7 @@ Stand: 2026-12-24 · Vorschlag zur Entscheidung · Codebasis `fa5e895` · ersetz
 | Laufzustände | 9 im Code, 16 Übergänge im Plan | 5: wartet, läuft, fertig, fehlgeschlagen, abgebrochen |
 | Vergleich | ganze Route auf einmal | je Abschnitt, Ergebnisse an den Nahtstellen verbunden |
 | Meldungen | 6 Zustände, Ereignisverlauf | 3: offen, ignoriert, behoben; dazu eine Notiz |
-| Ursache | Overpass, OSM-API, Bewertung | vorbereitete Links |
+| Ursache | Overpass, OSM-API, Bewertung | **manuell auf Knopfdruck** (Overpass adiff + sparsame OSM-API); sonst Links |
 | Nachricht | Mail, RSS, Versandjournal | eine Mail je Prüfung mit Neuigkeiten |
 | Sicherung | Generationen, Kontrolldatenbank, Restore | geprüfte Kopie der DB, Wiederherstellung von Hand |
 | Fremde Dienste | BRouter-Routing, BRouter-Dateien, Overpass, OSM-API | nur BRouter-Routing; Kartenkacheln lädt der Browser |
@@ -37,7 +37,7 @@ Jede Zeile beantwortet die Leitfrage mit Nein: Sie hilft nicht unmittelbar festz
 | Versandjournal, Claims, Ereignisschnappschüsse | Merker `mail_pending`; seltene Doppelmail möglich |
 | Papierkorb, Export-ZIP, RSS | Löschen mit Rückfrage, Download der Sicherung |
 | Kachel- und Profilproben, Überspringen, Wiederverwendung von Abschnitten (auch im Setup) | immer neu routen; BRouter-Version kommt mit jeder Antwort |
-| Overpass, OSM-API, Bewertung von Kandidaten, HTTP-Cache | Links, siehe §4.6 |
+| Automatische Ursachensuche, Bewertungs-Pipeline, HTTP-Cache | manuelle Ursachenanalyse per POST (ein Block, siehe PR); vorbereitete Links bleiben |
 | Teilprüfungen mit Ersatzgeometrie | Prüfung schlägt fehl, wird am nächsten Tag wiederholt |
 | Eigenes Routing beim „Neu aufsetzen“ derselben Punkte | Ergebnis einer vollständigen Prüfung nach Ansicht als neue Referenz bestätigen |
 | Migration von Altdaten (Entwürfe 005 und 006) | neues Anfangsschema, siehe Entscheidung 1 in §11.1 |
